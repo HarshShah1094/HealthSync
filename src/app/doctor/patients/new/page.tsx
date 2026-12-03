@@ -2,9 +2,20 @@
 
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { ArrowLeft, Calendar, FilePlus2, LayoutDashboard, UserPlus } from 'lucide-react';
+import PortalShell, { NavItem } from '@/app/components/PortalShell';
+import { useToast } from '@/app/components/ToastContext';
+
+const doctorNavItems: NavItem[] = [
+  { label: 'Dashboard', href: '/dashboard/doctor', icon: LayoutDashboard },
+  { label: 'Appointments', href: '/dashboard/doctor/appointments', icon: Calendar },
+  { label: 'Add Patient', href: '/doctor/patients/new', icon: UserPlus },
+  { label: 'Rx Studio', href: '/doctor/prescription', icon: FilePlus2 },
+];
 
 export default function AddPatientPage() {
   const router = useRouter();
+  const { showToast } = useToast();
   const [formData, setFormData] = useState({
     name: '',
     age: '',
@@ -12,24 +23,20 @@ export default function AddPatientPage() {
     bloodGroup: '',
   });
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     const { name, value } = e.target;
-    setFormData(prev => ({ ...prev, [name]: value }));
+    setFormData((prev) => ({ ...prev, [name]: value }));
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
-    setError(null);
-    setSuccess(null);
-
     try {
       const res = await fetch('/api/patients', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
         body: JSON.stringify(formData),
       });
 
@@ -38,68 +45,97 @@ export default function AddPatientPage() {
         throw new Error(data.error || 'Failed to add patient');
       }
 
-      setSuccess('Patient added successfully!');
-      setFormData({ name: '', age: '', gender: '', bloodGroup: '' }); // Clear form
-      // Optional: Redirect after a delay
-      // setTimeout(() => router.push('/doctor/patients'), 2000); // Redirect to patient list if you have one
-
+      showToast('Patient added successfully!', 'success');
+      setFormData({ name: '', age: '', gender: '', bloodGroup: '' });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to add patient.');
+      showToast(err instanceof Error ? err.message : 'Failed to add patient.', 'error');
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div style={{
-      padding: '32px',
-      background: '#f7faff',
-      minHeight: '100vh',
-      fontFamily: 'Segoe UI, Arial, sans-serif'
-    }}>
-      <h1 style={{ fontWeight: 700, fontSize: 28, color: '#2563eb', marginBottom: 24 }}>Add New Patient</h1>
-      <div style={{ background: 'white', borderRadius: 12, boxShadow: '0 2px 8px rgba(0,0,0,0.06)', padding: 24, maxWidth: 500 }}>
-        {error && (
-          <div style={{ color: '#ef4444', marginBottom: 16 }}>{error}</div>
-        )}
-        {success && (
-          <div style={{ color: '#10b981', marginBottom: 16 }}>{success}</div>
-        )}
-        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-          <div>
-            <label htmlFor="name" style={{ display: 'block', marginBottom: '8px', color: '#1e293b' }}>Name:</label>
-            <input type="text" id="name" name="name" value={formData.name} onChange={handleChange} required style={{ width: '100%', padding: '8px', border: '1px solid #cbd5e1', borderRadius: '4px' }} />
-          </div>
-          <div>
-            <label htmlFor="age" style={{ display: 'block', marginBottom: '8px', color: '#1e293b' }}>Age:</label>
-            <input type="number" id="age" name="age" value={formData.age} onChange={handleChange} style={{ width: '100%', padding: '8px', border: '1px solid #cbd5e1', borderRadius: '4px' }} />
-          </div>
-          <div>
-            <label htmlFor="gender" style={{ display: 'block', marginBottom: '8px', color: '#1e293b' }}>Gender:</label>
-            <select id="gender" name="gender" value={formData.gender} onChange={handleChange} style={{ width: '100%', padding: '8px', border: '1px solid #cbd5e1', borderRadius: '4px' }}>
-              <option value="">Select Gender</option>
-              <option value="Male">Male</option>
-              <option value="Female">Female</option>
-              <option value="Other">Other</option>
-            </select>
-          </div>
-          <div>
-            <label htmlFor="bloodGroup" style={{ display: 'block', marginBottom: '8px', color: '#1e293b' }}>Blood Group:</label>
-            <input type="text" id="bloodGroup" name="bloodGroup" value={formData.bloodGroup} onChange={handleChange} style={{ width: '100%', padding: '8px', border: '1px solid #cbd5e1', borderRadius: '4px' }} />
-          </div>
-          <button type="submit" disabled={loading} style={{
-            padding: '10px 20px',
-            background: loading ? '#9ca3af' : '#2563eb',
-            color: 'white',
-            border: 'none',
-            borderRadius: '4px',
-            cursor: loading ? 'not-allowed' : 'pointer',
-            fontWeight: '600'
-          }}>
-            {loading ? 'Adding Patient...' : 'Add Patient'}
+    <PortalShell
+      roleLabel="Doctor Portal"
+      navItems={doctorNavItems}
+      accentGradient="from-indigo-500 via-violet-500 to-cyan-500"
+    >
+      <div className="max-w-xl mx-auto space-y-6">
+        <div className="flex items-center justify-between">
+          <h1 className="text-2xl font-bold text-slate-900 dark:text-white">Add New Patient</h1>
+          <button
+            type="button"
+            onClick={() => router.push('/dashboard/doctor')}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-sm font-medium glass-card cursor-pointer"
+          >
+            <ArrowLeft className="w-4 h-4" /> Back
           </button>
-        </form>
+        </div>
+
+        <div className="glass-card rounded-3xl p-6 sm:p-8">
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <div>
+              <label htmlFor="name" className="block text-sm font-medium mb-1">Full Name *</label>
+              <input
+                type="text"
+                id="name"
+                name="name"
+                value={formData.name}
+                onChange={handleChange}
+                required
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-800/80 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label htmlFor="age" className="block text-sm font-medium mb-1">Age</label>
+                <input
+                  type="number"
+                  id="age"
+                  name="age"
+                  value={formData.age}
+                  onChange={handleChange}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-800/80 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+              <div>
+                <label htmlFor="gender" className="block text-sm font-medium mb-1">Gender</label>
+                <select
+                  id="gender"
+                  name="gender"
+                  value={formData.gender}
+                  onChange={handleChange}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-800/80 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                >
+                  <option value="">Select Gender</option>
+                  <option value="Male">Male</option>
+                  <option value="Female">Female</option>
+                  <option value="Other">Other</option>
+                </select>
+              </div>
+            </div>
+            <div>
+              <label htmlFor="bloodGroup" className="block text-sm font-medium mb-1">Blood Group</label>
+              <input
+                type="text"
+                id="bloodGroup"
+                name="bloodGroup"
+                placeholder="e.g. A+"
+                value={formData.bloodGroup}
+                onChange={handleChange}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-800/80 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full py-3 rounded-xl font-semibold text-white bg-gradient-to-r from-indigo-500 via-violet-500 to-cyan-500 shadow-lg shadow-indigo-500/25 disabled:opacity-60 cursor-pointer"
+            >
+              {loading ? 'Adding Patient...' : 'Add Patient'}
+            </button>
+          </form>
+        </div>
       </div>
-    </div>
+    </PortalShell>
   );
-} 
+}

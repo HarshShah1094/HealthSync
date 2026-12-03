@@ -1,16 +1,32 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import Link from 'next/link';
+import {
+  Calendar,
+  CheckCircle2,
+  Download,
+  FilePlus2,
+  LayoutDashboard,
+  Minus,
+  Pill,
+  Plus,
+  Printer,
+  Search,
+  Sparkles,
+  Trash2,
+  UserPlus,
+} from 'lucide-react';
+import PortalShell, { NavItem } from '@/app/components/PortalShell';
+import { useToast } from '@/app/components/ToastContext';
 
 interface Medicine {
-  id: string;
+  id?: string;
   name: string;
-  price: string;
-  manufacturer_name: string;
-  pack_size_label: string;
-  short_composition1: string;
-  short_composition2: string;
+  price?: number | string;
+  manufacturer_name?: string;
+  pack_size_label?: string;
+  short_composition1?: string;
+  short_composition2?: string;
 }
 
 interface PrescriptionMedicine {
@@ -36,11 +52,33 @@ interface PrescriptionData {
   createdAt: Date;
 }
 
-const bloodGroups = [
-  '', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'
+interface ExistingPrescriptionRecord {
+  caseNumber?: string;
+  age?: string;
+  gender?: string;
+  bloodGroup?: string;
+}
+
+const doctorNavItems: NavItem[] = [
+  { label: 'Dashboard', href: '/dashboard/doctor', icon: LayoutDashboard },
+  { label: 'Appointments', href: '/dashboard/doctor/appointments', icon: Calendar },
+  { label: 'Add Patient', href: '/doctor/patients/new', icon: UserPlus },
+  { label: 'Rx Studio', href: '/doctor/prescription', icon: FilePlus2 },
 ];
 
-const PrescriptionPage: React.FC = () => {
+const bloodGroups = ['', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export default function PrescriptionPage() {
+  const { showToast } = useToast();
   const [patientName, setPatientName] = useState('');
   const [notes, setNotes] = useState('');
   const [submitted, setSubmitted] = useState(false);
@@ -50,7 +88,7 @@ const PrescriptionPage: React.FC = () => {
   const [prescriptionMedicines, setPrescriptionMedicines] = useState<PrescriptionMedicine[]>([]);
   const [age, setAge] = useState('');
   const [gender, setGender] = useState('');
-  const [doctorName, setDoctorName] = useState('Ketan Patel');
+  const [doctorName, setDoctorName] = useState('Doctor');
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [bloodGroup, setBloodGroup] = useState('');
   const [disease, setDisease] = useState('');
@@ -61,183 +99,221 @@ const PrescriptionPage: React.FC = () => {
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
+    const storedName = localStorage.getItem('userName');
+    if (storedName) setDoctorName(storedName);
+
     fetch('/filtered_medicines.json')
-      .then(res => res.json())
-      .then((meds: Medicine[]) => setMedicines(meds));
+      .then((res) => {
+        if (!res.ok) throw new Error('Failed to load medicines');
+        return res.json();
+      })
+      .then((meds: Medicine[]) => setMedicines(Array.isArray(meds) ? meds : []))
+      .catch((err) => console.error('Error loading medicines:', err));
   }, []);
 
   useEffect(() => {
-    if (searchTerm.length < 1) {
+    if (searchTerm.trim().length < 1) {
       setSearchResults([]);
       return;
     }
-    // Show all medicines if any character is typed
+    const q = searchTerm.toLowerCase();
     setSearchResults(
-      medicines.filter(med => med.name && med.name.toLowerCase().includes(searchTerm.toLowerCase()))
+      medicines.filter((med) => med.name && med.name.toLowerCase().includes(q)).slice(0, 25)
     );
   }, [searchTerm, medicines]);
 
-  const addMedicine = (medicine: Medicine) => {
-    if (prescriptionMedicines.find(pm => pm.medicine.id === medicine.id)) {
-      return; // already added
+  useEffect(() => {
+    const trimmed = patientName.trim();
+    if (!trimmed) {
+      setCaseNumber('');
+      setIsExistingPatient(false);
+      return;
     }
-    setPrescriptionMedicines([...prescriptionMedicines, { medicine, quantity: 1 }]);
-    setSearchTerm('');
-    setSearchResults([]);
-  };
 
-  // Allow selecting multiple medicines from the suggestion list
-  const handleMedicineSelect = (medicine: Medicine) => {
-    const idx = prescriptionMedicines.findIndex(pm => pm.medicine.name === medicine.name);
-    if (idx !== -1) {
-      // Increment quantity
-      const updated = [...prescriptionMedicines];
-      updated[idx].quantity += 1;
-      setPrescriptionMedicines(updated);
-    } else {
-      setPrescriptionMedicines([...prescriptionMedicines, { medicine, quantity: 1 }]);
-    }
-    setSearchTerm('');
-    setSearchResults([]);
-  };
-
-  const removeMedicine = (idOrName: string) => {
-    setPrescriptionMedicines(prev => {
-      const idx = prev.findIndex(pm => (pm.medicine.id || pm.medicine.name) === idOrName);
-      if (idx === -1) return prev;
-      // Only decrease by 1 if quantity > 1, else remove
-      if (prev[idx].quantity > 1) {
-        // Create a new array and only update the quantity for the matched item
-        return prev.map((pm, i) =>
-          i === idx ? { ...pm, quantity: pm.quantity - 1 } : pm
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        setLoading(true);
+        const res = await fetch(
+          `/api/prescriptions?patientName=${encodeURIComponent(trimmed)}`,
+          { credentials: 'include', signal: controller.signal }
         );
-      } else {
-        return prev.filter(pm => (pm.medicine.id || pm.medicine.name) !== idOrName);
+        if (!res.ok) throw new Error('Failed to check patient');
+        const matched: ExistingPrescriptionRecord[] = await res.json();
+
+        if (Array.isArray(matched) && matched.length > 0 && matched[0].caseNumber) {
+          setCaseNumber(matched[0].caseNumber);
+          setIsExistingPatient(true);
+          if (!age && matched[0].age) setAge(matched[0].age);
+          if (!gender && matched[0].gender) setGender(matched[0].gender);
+          if (!bloodGroup && matched[0].bloodGroup) setBloodGroup(matched[0].bloodGroup);
+          return;
+        }
+
+        const lastRes = await fetch('/api/prescriptions/last-case-number', {
+          credentials: 'include',
+          signal: controller.signal,
+        });
+        if (!lastRes.ok) throw new Error('Failed to get last case number');
+        const lastData: { lastCaseNumber?: string } = await lastRes.json();
+        const match = String(lastData.lastCaseNumber || 'CASE0000').match(/^CASE(\d+)$/i);
+        const nextNum = (match ? parseInt(match[1], 10) : 0) + 1;
+        setCaseNumber(`CASE${nextNum.toString().padStart(4, '0')}`);
+        setIsExistingPatient(false);
+      } catch (err) {
+        if ((err as Error).name !== 'AbortError') {
+          setCaseNumber('');
+          setIsExistingPatient(false);
+        }
+      } finally {
+        setLoading(false);
       }
+    }, 300);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [patientName, age, gender, bloodGroup]);
+
+  const getMedKey = (med: Medicine) => med.id || med.name;
+
+  const handleMedicineSelect = (medicine: Medicine) => {
+    const key = getMedKey(medicine);
+    setPrescriptionMedicines((prev) => {
+      const idx = prev.findIndex((pm) => getMedKey(pm.medicine) === key);
+      if (idx !== -1) {
+        return prev.map((pm, i) => (i === idx ? { ...pm, quantity: pm.quantity + 1 } : pm));
+      }
+      return [...prev, { medicine, quantity: 1 }];
     });
+    setSearchTerm('');
+    setSearchResults([]);
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    // Validate all required fields
-    if (!patientName.trim() || !age.trim() || !gender.trim() || !doctorName.trim() || !date.trim() || !caseNumber.trim()) {
-      alert('Please fill all required fields.');
-      return;
-    }
-    if (prescriptionMedicines.length === 0) {
-      alert('Please add at least one medicine.');
-      return;
-    }
-    const prescriptionData: PrescriptionData = {
-      patientName,
-      age,
-      gender,
-      bloodGroup,
-      doctorName,
-      date,
-      disease,
-      notes,
-      caseNumber,
-      medicines: prescriptionMedicines.map(pm => ({
-        id: pm.medicine.id,
-        name: pm.medicine.name,
-        quantity: pm.quantity
-      })),
-      createdAt: new Date(),
-    };
-    console.log(prescriptionData); // Debug: check all fields are present
-    try {
-      const res = await fetch('/api/prescriptions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(prescriptionData),
-      });
-      if (res.ok) {
-        setSubmitted(true);
-      } else {
-        alert('Failed to save prescription');
+  const removeMedicine = (key: string) => {
+    setPrescriptionMedicines((prev) => {
+      const idx = prev.findIndex((pm) => getMedKey(pm.medicine) === key);
+      if (idx === -1) return prev;
+      if (prev[idx].quantity > 1) {
+        return prev.map((pm, i) => (i === idx ? { ...pm, quantity: pm.quantity - 1 } : pm));
       }
-    } catch {
-      alert('Failed to save prescription');
-    }
+      return prev.filter((pm) => getMedKey(pm.medicine) !== key);
+    });
   };
 
   const savePrescription = async (): Promise<boolean> => {
     if (!patientName.trim() || !age.trim() || !gender.trim() || !doctorName.trim() || !date.trim() || !caseNumber.trim()) {
-      alert('Please fill all required fields.');
+      showToast('Please fill all required fields.', 'error');
       return false;
     }
     if (prescriptionMedicines.length === 0) {
-      alert('Please add at least one medicine.');
+      showToast('Please add at least one medicine.', 'error');
       return false;
     }
+
     const prescriptionData: PrescriptionData = {
-      patientName,
-      age,
+      patientName: patientName.trim(),
+      age: age.trim(),
       gender,
       bloodGroup,
-      doctorName,
+      doctorName: doctorName.trim(),
       date,
-      disease,
+      disease: disease.trim(),
       notes,
-      caseNumber,
-      medicines: prescriptionMedicines.map(pm => ({
-        id: pm.medicine.id,
+      caseNumber: caseNumber.trim(),
+      medicines: prescriptionMedicines.map((pm) => ({
+        id: getMedKey(pm.medicine),
         name: pm.medicine.name,
-        quantity: pm.quantity
+        quantity: pm.quantity,
       })),
       createdAt: new Date(),
     };
-    console.log(prescriptionData); // Debug: check all fields are present
+
     try {
       const res = await fetch('/api/prescriptions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
         body: JSON.stringify(prescriptionData),
       });
       if (!res.ok) {
-        alert('Failed to save prescription');
+        showToast('Failed to save prescription', 'error');
         return false;
       }
+      const saved = await res.json();
+      if (saved.caseNumber) setCaseNumber(saved.caseNumber);
+      showToast('Prescription saved!', 'success');
       return true;
     } catch {
-      alert('Failed to save prescription');
+      showToast('Failed to save prescription', 'error');
       return false;
     }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const ok = await savePrescription();
+    if (ok) setSubmitted(true);
   };
 
   const downloadPrescription = async () => {
     const saved = await savePrescription();
     if (!saved) return;
-    const element = document.createElement('a');
-    const content = `
-Prescription
-Patient Name: ${patientName}
-Disease: ${disease}
-Medicines:
-${prescriptionMedicines.map(pm => `- ${pm.medicine.name} x${pm.quantity}`).join('\n')}
-Notes: ${notes}
-    `;
+
+    const content = [
+      'Prescription',
+      `Case Number: ${caseNumber}`,
+      `Patient Name: ${patientName}`,
+      `Disease: ${disease || '-'}`,
+      'Medicines:',
+      ...prescriptionMedicines.map((pm) => `- ${pm.medicine.name} x${pm.quantity}`),
+      `Notes: ${notes || '-'}`,
+    ].join('\n');
+
     const file = new Blob([content], { type: 'text/plain' });
-    element.href = URL.createObjectURL(file);
-    element.download = 'prescription.txt';
+    const url = URL.createObjectURL(file);
+    const element = document.createElement('a');
+    element.href = url;
+    element.download = `prescription_${caseNumber || 'rx'}.txt`;
     document.body.appendChild(element);
     element.click();
     document.body.removeChild(element);
+    URL.revokeObjectURL(url);
   };
 
   const printPrescription = async () => {
     const saved = await savePrescription();
     if (!saved) return;
+
+    const noteItems = notes
+      ? notes
+          .split('\n')
+          .filter((line) => line.trim() !== '')
+          .map((line) => `<li>${escapeHtml(line)}</li>`)
+          .join('')
+      : '<li>-</li>';
+
+    const medicineRows = prescriptionMedicines
+      .map(
+        (pm) => `
+          <tr>
+            <td>${escapeHtml(pm.medicine.name)}</td>
+            <td>${pm.quantity}</td>
+            <td>${escapeHtml(pm.medicine.manufacturer_name || '-')}</td>
+            <td>${escapeHtml(pm.medicine.pack_size_label || '-')}</td>
+          </tr>
+        `
+      )
+      .join('');
+
     const printContent = `
       <html><head><title>Prescription</title>
       <style>
         body { font-family: 'Montserrat', Arial, sans-serif; font-size: 22px; color: #22223b; padding: 32px; }
-        h1 { font-size: 2 em; color:rgb(18, 29, 53); margin-bottom: 0.5em; }
-        p, ul { font-size: 1.25em; margin-bottom: 1em; }
+        h1 { font-size: 2em; color: rgb(18, 29, 53); margin-bottom: 0.5em; }
         ul { padding-left: 1.5em; }
         li { font-size: 1.15em; margin-bottom: 0.5em; }
-        strong { color: #2563eb; }
         .section-label { font-weight: bold; color: #22223b; }
         .details-table { width: 100%; border-collapse: collapse; margin-bottom: 1.5em; }
         .details-table td { padding: 6px 12px; font-size: 1.1em; }
@@ -248,466 +324,453 @@ Notes: ${notes}
         @media print {
           @page { margin: 0; }
           body { margin: 0; box-shadow: none; }
-          header, footer { display: none !important; }
         }
       </style>
       </head><body>
       <h1>Prescription</h1>
       <table class="details-table">
-        <tr><td class="section-label">Case Number:</td><td>${caseNumber}</td></tr>
-        <tr><td class="section-label">Patient Name:</td><td>${patientName}</td></tr>
-        <tr><td class="section-label">Disease:</td><td>${disease || '-'}</td></tr>
-        <tr><td class="section-label">Age:</td><td>${age}</td></tr>
-        <tr><td class="section-label">Gender:</td><td>${gender}</td></tr>
-        <tr><td class="section-label">Doctor Name:</td><td>${doctorName}</td></tr>
-        <tr><td class="section-label">Date:</td><td>${date}</td></tr>
+        <tr><td class="section-label">Case Number:</td><td>${escapeHtml(caseNumber)}</td></tr>
+        <tr><td class="section-label">Patient Name:</td><td>${escapeHtml(patientName)}</td></tr>
+        <tr><td class="section-label">Disease:</td><td>${escapeHtml(disease || '-')}</td></tr>
+        <tr><td class="section-label">Age:</td><td>${escapeHtml(age)}</td></tr>
+        <tr><td class="section-label">Gender:</td><td>${escapeHtml(gender)}</td></tr>
+        <tr><td class="section-label">Doctor Name:</td><td>${escapeHtml(doctorName)}</td></tr>
+        <tr><td class="section-label">Date:</td><td>${escapeHtml(date)}</td></tr>
       </table>
       <div class="section-label" style="margin-bottom: 0.5em;">Medicines:</div>
       <table class="med-table">
         <thead>
-          <tr>
-            <th>Name</th>
-            <th>Quantity</th>
-            <th>Manufacturer</th>
-            <th>Pack Size</th>
-          </tr>
+          <tr><th>Name</th><th>Quantity</th><th>Manufacturer</th><th>Pack Size</th></tr>
         </thead>
-        <tbody>
-          ${prescriptionMedicines.map(pm => `
-            <tr>
-              <td>${pm.medicine.name}</td>
-              <td>${pm.quantity}</td>
-              <td>${pm.medicine.manufacturer_name || '-'}</td>
-              <td>${pm.medicine.pack_size_label || '-'}</td>
-            </tr>
-          `).join('')}
-        </tbody>
+        <tbody>${medicineRows}</tbody>
       </table>
       <div class="section-label" style="margin-bottom: 0.5em;">Notes:</div>
-      <ul style="font-size: 1.15em; margin-bottom: 2em;">
-        ${
-          notes
-            ? notes
-                .split('\n')
-                .filter(line => line.trim() !== '')
-                .map(line => `<li>${line}</li>`)
-                .join('')
-            : '<li>-</li>'
-        }
-      </ul>
+      <ul style="font-size: 1.15em; margin-bottom: 2em;">${noteItems}</ul>
       </body></html>
     `;
+
     const newWindow = window.open('', '', 'width=800,height=800');
     if (newWindow) {
+      newWindow.document.open();
       newWindow.document.write(printContent);
       newWindow.document.close();
       newWindow.focus();
-      newWindow.print();
-      newWindow.close();
+      newWindow.onafterprint = () => newWindow.close();
+      setTimeout(() => newWindow.print(), 200);
     }
   };
 
   const addCustomMedicine = () => {
-    if (!customMedicineName.trim()) {
-      alert('Please enter a medicine name.');
+    const trimmed = customMedicineName.trim();
+    if (!trimmed) {
+      showToast('Please enter a medicine name.', 'error');
       return;
     }
-    const newMedicine: Medicine = {
-      id: customMedicineName.trim(),
-      name: customMedicineName.trim(),
-      price: '',
-      manufacturer_name: '',
-      pack_size_label: '',
-      short_composition1: '',
-      short_composition2: ''
-    };
-    setPrescriptionMedicines([...prescriptionMedicines, { medicine: newMedicine, quantity: customMedicineQuantity }]);
+    const qty = Number.isFinite(customMedicineQuantity) && customMedicineQuantity > 0 ? customMedicineQuantity : 1;
+    const newMedicine: Medicine = { id: trimmed, name: trimmed };
+    setPrescriptionMedicines((prev) => {
+      const idx = prev.findIndex((pm) => getMedKey(pm.medicine) === trimmed);
+      if (idx !== -1) {
+        return prev.map((pm, i) => (i === idx ? { ...pm, quantity: pm.quantity + qty } : pm));
+      }
+      return [...prev, { medicine: newMedicine, quantity: qty }];
+    });
     setCustomMedicineName('');
     setCustomMedicineQuantity(1);
   };
 
-  // Function to check if patient exists and get their case number
-  const checkExistingPatient = async (name: string) => {
-    try {
-      setLoading(true);
-      const response = await fetch('/api/prescriptions');
-      const prescriptions = await response.json();
-      
-      // Find the most recent prescription for this patient
-      const patientPrescription = prescriptions.find((p: any) => 
-        p.patientName.toLowerCase() === name.toLowerCase()
-      );
-
-      if (patientPrescription) {
-        setCaseNumber(patientPrescription.caseNumber || '');
-        setIsExistingPatient(true);
-        return true;
-      }
-      
-      // If patient doesn't exist, generate new case number
-      const lastPrescription = prescriptions[0];
-      const lastCaseNumber = lastPrescription?.caseNumber || 'CASE0000';
-      const number = parseInt(lastCaseNumber.replace('CASE', '')) + 1;
-      const newCaseNumber = `CASE${number.toString().padStart(4, '0')}`;
-      setCaseNumber(newCaseNumber);
-      setIsExistingPatient(false);
-      return false;
-    } catch (error) {
-      console.error('Error checking patient:', error);
-      setCaseNumber(''); // Set empty string on error
-      return false;
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // Handle patient name change
-  const handlePatientNameChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const name = e.target.value;
-    setPatientName(name);
-    
-    if (name.trim()) {
-      await checkExistingPatient(name);
-    } else {
-      setCaseNumber(''); // Set empty string when name is empty
-      setIsExistingPatient(false);
-    }
-  };
-
-  // Modify the case number input to be read-only
-  const handleCaseNumberChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!isExistingPatient) {
-      setCaseNumber(e.target.value || ''); // Ensure empty string if value is null/undefined
-    }
+  const resetForm = () => {
+    setSubmitted(false);
+    setPatientName('');
+    setAge('');
+    setGender('');
+    setBloodGroup('');
+    setDisease('');
+    setNotes('');
+    setCaseNumber('');
+    setIsExistingPatient(false);
+    setSearchTerm('');
+    setSearchResults([]);
+    setPrescriptionMedicines([]);
+    setCustomMedicineName('');
+    setCustomMedicineQuantity(1);
   };
 
   return (
-    <div style={{
-      minHeight: '100vh',
-      width: '100vw',
-      background: '#f7faff',
-      backgroundRepeat: 'no-repeat',
-      backgroundPosition: 'center center',
-      backgroundAttachment: 'fixed',
-      backgroundSize: 'cover',
-      imageRendering: 'auto',
-      display: 'flex',
-      alignItems: 'center',
-      justifyContent: 'center',
-      fontFamily: 'Montserrat, Arial, sans-serif',
-      zIndex: 1000,
-      overflowY: 'scroll', // Enable both up and down scrolling
-      height: '100vh'
-    }}>
-      <style>{`
-        @media (max-width: 600px) {
-          .prescription-form-row {
-            flex-direction: column !important;
-            gap: 0 !important;
-          }
-          .prescription-form-row > div {
-            width: 100% !important;
-            margin-bottom: 12px !important;
-          }
-        }
-      `}</style>
-      <div className="login-container" style={{
-        background: 'rgba(255,255,255,0.92)',
-        boxShadow: '0 8px 32px 0 rgba(31, 38, 135, 0.18)',
-        borderRadius: 28,
-        padding: '48px 40px 32px 40px',
-        width: 900,
-        maxWidth: '98vw',
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        border: '1.5px solid #e0e7ff',
-        backdropFilter: 'blur(6px)'
-      }}>
-        <div className="logo" style={{display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12}}>
-          <div className="logo-icon" style={{width: 36, height: 36, background: '#2563eb', borderRadius: 10, display: 'flex', alignItems: 'center', justifyContent: 'center'}}>
-            <span style={{color: '#fff', fontSize: 24, fontWeight: 'bold', fontFamily: 'Arial, sans-serif'}}>✚</span>
-          </div>
-          <span className="logo-text" style={{color: '#2563eb', fontSize: 24, fontWeight: 700, letterSpacing: 1}}>HealthSync Rx</span>
-        </div>
-        <div className="login-title" style={{color: '#22223b', fontSize: '2.1rem', fontWeight: 700, marginBottom: 18, textAlign: 'center', letterSpacing: 0.5}}>Create Prescription</div>
-        {submitted ? (
+    <PortalShell
+      roleLabel="Doctor Portal"
+      userName={doctorName}
+      navItems={doctorNavItems}
+      accentGradient="from-indigo-500 via-violet-500 to-cyan-500"
+    >
+      <div className="max-w-7xl mx-auto space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2>Prescription Submitted</h2>
-            <p><strong>Patient Name:</strong> {patientName}</p>
-            <p><strong>Medicines:</strong></p>
-            <ul>
-              {prescriptionMedicines.map((pm, idx) => (
-                <li key={pm.medicine.id || pm.medicine.name || idx}>
-                  {pm.medicine.name} x{pm.quantity}
-                </li>
-              ))}
-            </ul>
-            <p><strong>Notes:</strong> {notes}</p>
-            <button onClick={() => {
-              setSubmitted(false);
-              setPatientName('');
-              setNotes('');
-              setPrescriptionMedicines([]);
-            }} style={{ marginTop: 16, padding: '8px 16px' }}>
+            <h1 className="text-2xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <Sparkles className="w-6 h-6 text-indigo-500" />
+              HealthSync Rx Studio
+            </h1>
+            <p className="text-sm text-slate-500 dark:text-slate-400">
+              Create, preview, download, and print verified prescriptions
+            </p>
+          </div>
+          {caseNumber && (
+            <span className="px-4 py-1.5 rounded-full text-xs font-bold font-mono bg-gradient-to-r from-indigo-500 to-cyan-500 text-white shadow">
+              {isExistingPatient ? `Existing Patient · ${caseNumber}` : `New Case · ${caseNumber}`}
+            </span>
+          )}
+        </div>
+
+        {submitted ? (
+          <div className="glass-card rounded-3xl p-8 max-w-2xl mx-auto text-center space-y-5 animate-fade-in-up">
+            <div className="w-14 h-14 mx-auto rounded-2xl bg-emerald-100 dark:bg-emerald-950 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+              <CheckCircle2 className="w-8 h-8" />
+            </div>
+            <h2 className="text-2xl font-bold text-slate-900 dark:text-white">Prescription Submitted</h2>
+            <p className="text-sm text-slate-600 dark:text-slate-300">
+              Case <strong>{caseNumber}</strong> for <strong>{patientName}</strong> has been saved.
+            </p>
+            <div className="text-left rounded-2xl p-4 bg-slate-100/80 dark:bg-slate-800/60 space-y-2 text-sm">
+              <p><strong>Medicines:</strong></p>
+              <ul className="list-disc pl-5 space-y-1">
+                {prescriptionMedicines.map((pm, idx) => (
+                  <li key={`${getMedKey(pm.medicine)}-${idx}`}>
+                    {pm.medicine.name} × {pm.quantity}
+                  </li>
+                ))}
+              </ul>
+              <p><strong>Notes:</strong> {notes || '-'}</p>
+            </div>
+            <button
+              type="button"
+              onClick={resetForm}
+              className="px-6 py-3 rounded-xl font-semibold text-white bg-gradient-to-r from-indigo-500 to-cyan-500 shadow-lg cursor-pointer"
+            >
               Create New Prescription
             </button>
           </div>
         ) : (
-          <form onSubmit={handleSubmit} style={{width: '100%'}}>
-            <div className="prescription-form-row" style={{ display: 'flex', gap: 12, marginBottom: 16 }}>
-              <div style={{ flex: 1 }}>
-                <label style={{ display: 'block', marginBottom: 4 }}>Case Number</label>
-                <input
-                  type="text"
-                  value={caseNumber || ''}
-                  onChange={handleCaseNumberChange}
-                  required
-                  readOnly={isExistingPatient}
-                  placeholder={loading ? "Loading..." : "Enter case number"}
-                  style={{ 
-                    width: '100%', 
-                    padding: 10, 
-                    borderRadius: 6, 
-                    border: '1px solid #cbd5e1', 
-                    background: isExistingPatient ? '#f1f5f9' : '#f8fafc',
-                    cursor: isExistingPatient ? 'not-allowed' : 'text',
-                    opacity: loading ? 0.7 : 1
-                  }}
-                />
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {/* Builder Form */}
+            <form onSubmit={handleSubmit} className="lg:col-span-7 glass-card rounded-3xl p-6 space-y-5">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">
+                    Case Number *
+                  </label>
+                  <input
+                    type="text"
+                    value={caseNumber}
+                    onChange={(e) => { if (!isExistingPatient) setCaseNumber(e.target.value); }}
+                    required
+                    readOnly={isExistingPatient}
+                    placeholder={loading ? 'Checking...' : 'CASE0001'}
+                    className={`w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 font-mono text-sm ${
+                      isExistingPatient
+                        ? 'bg-slate-100 dark:bg-slate-800/40 cursor-not-allowed'
+                        : 'bg-white/80 dark:bg-slate-800/80'
+                    }`}
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">
+                    Patient Name *
+                  </label>
+                  <input
+                    type="text"
+                    value={patientName}
+                    onChange={(e) => setPatientName(e.target.value)}
+                    required
+                    placeholder="Start typing patient name..."
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-800/80 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
               </div>
-              <div style={{ flex: 2 }}>
-                <label style={{ display: 'block', marginBottom: 4 }}>Patient Name</label>
-                <input
-                  type="text"
-                  value={patientName}
-                  onChange={handlePatientNameChange}
-                  required
-                  style={{ width: '100%', padding: 10, borderRadius: 6, border: '1px solid #cbd5e1', background: '#f8fafc' }}
-                />
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">Age *</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={age}
+                    onChange={(e) => setAge(e.target.value)}
+                    required
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-800/80"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">Gender *</label>
+                  <select
+                    value={gender}
+                    onChange={(e) => setGender(e.target.value)}
+                    required
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-800/80"
+                  >
+                    <option value="">Select</option>
+                    <option value="Male">Male</option>
+                    <option value="Female">Female</option>
+                    <option value="Other">Other</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">Blood Group *</label>
+                  <select
+                    value={bloodGroup}
+                    onChange={(e) => setBloodGroup(e.target.value)}
+                    required
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-800/80"
+                  >
+                    {bloodGroups.map((bg) => (
+                      <option key={bg || 'empty'} value={bg}>{bg || 'Select'}</option>
+                    ))}
+                  </select>
+                </div>
               </div>
-              <div style={{ flex: 1 }}>
-                <label style={{ display: 'block', marginBottom: 4 }}>Age</label>
-                <input
-                  type="number"
-                  min="0"
-                  value={age}
-                  onChange={e => setAge(e.target.value)}
-                  required
-                  style={{ width: '100%', padding: 10, borderRadius: 6, border: '1px solid #cbd5e1', background: '#f8fafc' }}
-                />
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">Diagnosis / Disease</label>
+                  <input
+                    type="text"
+                    value={disease}
+                    onChange={(e) => setDisease(e.target.value)}
+                    placeholder="e.g. Viral Fever"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-800/80"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">Date *</label>
+                  <input
+                    type="date"
+                    value={date}
+                    onChange={(e) => setDate(e.target.value)}
+                    required
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-800/80"
+                  />
+                </div>
               </div>
-              <div style={{ flex: 1 }}>
-                <label style={{ display: 'block', marginBottom: 4 }}>Gender</label>
-                <select
-                  value={gender}
-                  onChange={e => setGender(e.target.value)}
-                  required
-                  style={{ width: '100%', padding: 10, borderRadius: 6, border: '1px solid #cbd5e1', background: '#f8fafc' }}
-                >
-                  <option value="">Select</option>
-                  <option value="Male">Male</option>
-                  <option value="Female">Female</option>
-                  <option value="Other">Other</option>
-                </select>
-              </div>
-              <div style={{ flex: 1 }}>
-                <label style={{ display: 'block', marginBottom: 4, whiteSpace: 'nowrap' }}>Blood Group</label>
-                <select
-                  value={bloodGroup}
-                  onChange={e => setBloodGroup(e.target.value)}
-                  required
-                  style={{ width: '100%', padding: 10, borderRadius: 6, border: '1px solid #cbd5e1', background: '#f8fafc' }}
-                >
-                  {bloodGroups.map(bg => (
-                    <option key={bg} value={bg}>{bg || 'Select'}</option>
-                  ))}
-                </select>
-              </div>
-            </div>
-            <div style={{ marginBottom: 16 }}>
-              <label style={{ display: 'block', marginBottom: 4 }}>Disease</label>
-              <input
-                type="text"
-                value={disease}
-                onChange={e => setDisease(e.target.value)}
-                placeholder="Enter disease or diagnosis"
-                style={{ width: '100%', padding: 10, borderRadius: 6, border: '1px solid #cbd5e1', background: '#f8fafc' }}
-              />
-            </div>
-            <div style={{ display: 'flex', gap: 12, marginBottom: 16 }}>
-              <div style={{ flex: 1 }}>
-                <label style={{ display: 'block', marginBottom: 4 }}>Doctor Name</label>
+
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">Doctor Name *</label>
                 <input
                   type="text"
                   value={doctorName}
-                  onChange={e => setDoctorName(e.target.value)}
+                  onChange={(e) => setDoctorName(e.target.value)}
                   required
-                  style={{ width: '100%', padding: 10, borderRadius: 6, border: '1px solid #cbd5e1', background: '#f8fafc' }}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-800/80"
                 />
               </div>
-              <div style={{ flex: 1 }}>
-                <label style={{ display: 'block', marginBottom: 4 }}>Date</label>
-                <input
-                  type="date"
-                  value={date}
-                  onChange={e => setDate(e.target.value)}
-                  required
-                  style={{ width: '100%', padding: 10, borderRadius: 6, border: '1px solid #cbd5e1', background: '#f8fafc' }}
-                />
+
+              {/* Medicine Search */}
+              <div className="relative">
+                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">
+                  Search Medicine Database
+                </label>
+                <div className="relative">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={searchTerm}
+                    onChange={(e) => setSearchTerm(e.target.value)}
+                    placeholder="Search e.g. Augmentin, Azithral..."
+                    className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-800/80 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
+                {searchResults.length > 0 && (
+                  <ul className="absolute z-30 mt-1.5 w-full max-h-56 overflow-y-auto rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl divide-y divide-slate-100 dark:divide-slate-800">
+                    {searchResults.map((med, idx) => (
+                      <li
+                        key={`${getMedKey(med)}-${idx}`}
+                        onClick={() => handleMedicineSelect(med)}
+                        className="px-4 py-2.5 cursor-pointer hover:bg-indigo-50 dark:hover:bg-slate-800 flex items-center justify-between gap-2 text-sm"
+                      >
+                        <div>
+                          <div className="font-semibold text-slate-900 dark:text-white">{med.name}</div>
+                          {med.manufacturer_name && (
+                            <div className="text-xs text-slate-500">{med.manufacturer_name}</div>
+                          )}
+                        </div>
+                        {med.pack_size_label && (
+                          <span className="text-xs px-2 py-0.5 rounded-full bg-cyan-100 text-cyan-800 dark:bg-cyan-950 dark:text-cyan-300 shrink-0">
+                            {med.pack_size_label}
+                          </span>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
-            </div>
-            <div style={{ marginBottom: 16, position: 'relative' }}>
-              <label style={{ display: 'block', marginBottom: 4 }}>Search Medicine</label>
-              <input
-                type="text"
-                value={searchTerm}
-                onChange={e => setSearchTerm(e.target.value)}
-                placeholder="Type medicine name"
-                style={{ width: '100%', padding: 10, borderRadius: 6, border: '1px solid #cbd5e1', background: '#f8fafc' }}
-              />
-              {searchResults.length > 0 && (
-                <ul style={{
-                  position: 'absolute',
-                  
-                  zIndex: 10,
-                  backgroundColor: 'white',
-                  border: '1px solid #cbd5e1',
-                  width: '100%',
-                  maxHeight: 150,
-                  overflowY: 'auto',
-                  margin: 0,
-                  padding: 0,
-                  listStyle: 'none',
-                  borderRadius: 6,
-                  boxShadow: '0 2px 8px #e0e7eb'
-                }}>
-                  {searchResults.map(med => (
-                    <li
-                      key={med.name}
-                      onClick={() => handleMedicineSelect(med)}
-                      style={{ padding: 8, cursor: 'pointer', borderBottom: '1px solid #eee', fontWeight: 500 }}
-                    >
-                      {med.name}
-                    </li>
-                  ))}
-                </ul>
+
+              {/* Selected Medicines */}
+              {prescriptionMedicines.length > 0 && (
+                <div className="space-y-2">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+                    Prescribed Medicines ({prescriptionMedicines.length})
+                  </h3>
+                  {prescriptionMedicines.map((pm, idx) => {
+                    const medKey = getMedKey(pm.medicine);
+                    return (
+                      <div
+                        key={`${medKey}-${idx}`}
+                        className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-slate-100/80 dark:bg-slate-800/70"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <Pill className="w-4 h-4 text-indigo-500 shrink-0" />
+                          <span className="font-semibold text-sm truncate">{pm.medicine.name}</span>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => removeMedicine(medKey)}
+                            className="p-1.5 rounded-lg bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300 cursor-pointer"
+                            aria-label="Decrease quantity"
+                          >
+                            <Minus className="w-3.5 h-3.5" />
+                          </button>
+                          <span className="w-7 text-center text-sm font-bold">{pm.quantity}</span>
+                          <button
+                            type="button"
+                            onClick={() => handleMedicineSelect(pm.medicine)}
+                            className="p-1.5 rounded-lg bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300 cursor-pointer"
+                            aria-label="Increase quantity"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPrescriptionMedicines((prev) => prev.filter((m) => getMedKey(m.medicine) !== medKey))}
+                            className="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 cursor-pointer ml-1"
+                            aria-label="Remove medicine"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               )}
-            </div>
-            {prescriptionMedicines.length > 0 && (
-              <div style={{ marginBottom: 16 }}>
-                <h3 style={{ color: '#2563eb', fontWeight: 700, marginBottom: 8 }}>Medicines</h3>
-                {prescriptionMedicines.map(pm => (
-                  <div key={pm.medicine.id || pm.medicine.name} style={{ marginBottom: 8, display: 'flex', alignItems: 'center', background: '#f1f5f9', borderRadius: 6, padding: 8 }}>
-                    <div style={{ flexGrow: 1, fontWeight: 600 }}>{pm.medicine.name}</div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <button type="button" onClick={() => removeMedicine(pm.medicine.id || pm.medicine.name)} style={{ padding: '4px 10px', background: '#f87171', color: '#fff', border: 'none', borderRadius: 4, fontWeight: 600, cursor: 'pointer' }}>-</button>
-                      <span style={{ minWidth: 24, textAlign: 'center', fontWeight: 600 }}>{pm.quantity}</span>
-                      <button type="button" onClick={() => handleMedicineSelect(pm.medicine)} style={{ padding: '4px 10px', background: '#10b981', color: '#fff', border: 'none', borderRadius: 4, fontWeight: 600, cursor: 'pointer' }}>+</button>
-                      <button type="button" onClick={() => setPrescriptionMedicines(prescriptionMedicines.filter(m => (m.medicine.id || m.medicine.name) !== (pm.medicine.id || pm.medicine.name)))} style={{ marginLeft: 8, padding: '4px 10px', background: '#6b7280', color: '#fff', border: 'none', borderRadius: 4, fontWeight: 600, cursor: 'pointer' }}>Remove</button>
-                    </div>
-                  </div>
-                ))}
+
+              {/* Custom Medicine */}
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">
+                  Add Custom Medicine
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    type="text"
+                    value={customMedicineName}
+                    onChange={(e) => setCustomMedicineName(e.target.value)}
+                    placeholder="Custom medicine name"
+                    className="flex-1 min-w-[180px] px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-800/80"
+                  />
+                  <input
+                    type="number"
+                    min="1"
+                    value={customMedicineQuantity}
+                    onChange={(e) => setCustomMedicineQuantity(Number(e.target.value))}
+                    className="w-24 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-800/80"
+                  />
+                  <button
+                    type="button"
+                    onClick={addCustomMedicine}
+                    className="inline-flex items-center gap-1 px-4 py-2 rounded-xl text-sm font-semibold bg-emerald-500 text-white hover:bg-emerald-600 cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" /> Add
+                  </button>
+                </div>
               </div>
-            )}
-            <div style={{ marginBottom: 16 }}>
-              <h3 style={{ color: '#2563eb', fontWeight: 700, marginBottom: 8 }}>Add Custom Medicine</h3>
-              <div style={{ display: 'flex', gap: 12, marginBottom: 8 }}>
-                <input
-                  type="text"
-                  value={customMedicineName}
-                  onChange={e => setCustomMedicineName(e.target.value)}
-                  placeholder="Medicine Name"
-                  style={{ flexGrow: 1, padding: 10, borderRadius: 6, border: '1px solid #cbd5e1', background: '#f8fafc' }}
+
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">Clinical Notes</label>
+                <textarea
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  rows={3}
+                  placeholder="Dosage timing, rest advice, follow-up date..."
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-800/80"
                 />
-                <input
-                  type="number"
-                  min="1"
-                  value={customMedicineQuantity}
-                  onChange={e => setCustomMedicineQuantity(Number(e.target.value))}
-                  placeholder="Quantity"
-                  style={{ width: 100, padding: 10, borderRadius: 6, border: '1px solid #cbd5e1', background: '#f8fafc' }}
-                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
+                <button
+                  type="submit"
+                  className="py-3 rounded-xl font-semibold text-white bg-gradient-to-r from-indigo-500 via-violet-500 to-cyan-500 shadow-lg cursor-pointer hover:scale-[1.01] transition-transform"
+                >
+                  Submit Rx
+                </button>
                 <button
                   type="button"
-                  onClick={addCustomMedicine}
-                  style={{ padding: '10px 16px', background: '#10b981', color: '#fff', border: 'none', borderRadius: 6, fontWeight: 600, cursor: 'pointer' }}
+                  onClick={downloadPrescription}
+                  className="inline-flex items-center justify-center gap-1.5 py-3 rounded-xl font-semibold text-white bg-emerald-500 hover:bg-emerald-600 cursor-pointer"
                 >
-                  Add
+                  <Download className="w-4 h-4" /> Download
+                </button>
+                <button
+                  type="button"
+                  onClick={printPrescription}
+                  className="inline-flex items-center justify-center gap-1.5 py-3 rounded-xl font-semibold text-white bg-amber-500 hover:bg-amber-600 cursor-pointer"
+                >
+                  <Printer className="w-4 h-4" /> Print
                 </button>
               </div>
+            </form>
+
+            {/* Live Rx Preview */}
+            <div className="lg:col-span-5 glass-card rounded-3xl p-6 space-y-4 sticky top-24">
+              <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+                <div>
+                  <span className="text-xs font-semibold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+                    Live Rx Preview
+                  </span>
+                  <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+                    Dr. {doctorName || 'Doctor'}
+                  </h2>
+                </div>
+                <span className="font-mono text-xs px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                  {caseNumber || 'CASE----'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 text-sm">
+                <p><strong>Patient:</strong> {patientName || '-'}</p>
+                <p><strong>Date:</strong> {date || '-'}</p>
+                <p><strong>Age / Gender:</strong> {age || '-'} / {gender || '-'}</p>
+                <p><strong>Blood:</strong> {bloodGroup || '-'}</p>
+              </div>
+
+              <div className="rounded-xl p-3 bg-indigo-50/70 dark:bg-indigo-950/40 text-sm">
+                <strong>Diagnosis:</strong> {disease || 'Not specified'}
+              </div>
+
+              <div>
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2">
+                  Rx Medications
+                </h3>
+                {prescriptionMedicines.length === 0 ? (
+                  <p className="text-xs text-slate-400">No medicines added yet.</p>
+                ) : (
+                  <ul className="space-y-1.5 text-sm">
+                    {prescriptionMedicines.map((pm, idx) => (
+                      <li key={`preview-${getMedKey(pm.medicine)}-${idx}`} className="flex justify-between">
+                        <span>{pm.medicine.name}</span>
+                        <span className="font-semibold">× {pm.quantity}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              {notes && (
+                <div className="border-t border-slate-200 dark:border-slate-800 pt-3 text-xs text-slate-600 dark:text-slate-300 whitespace-pre-line">
+                  <strong>Notes:</strong> {notes}
+                </div>
+              )}
             </div>
-            <div style={{ marginBottom: 16 }}>
-              <label style={{ display: 'block', marginBottom: 4 }}>Notes</label>
-              <textarea
-                value={notes}
-                onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setNotes(e.target.value)}
-                rows={4}
-                style={{ width: '100%', padding: 10, borderRadius: 6, border: '1px solid #cbd5e1', background: '#f8fafc' }}
-              />
-            </div>
-            <div style={{ display: 'flex', gap: 12, marginBottom: 16 }}>
-              <button
-                type="submit"
-                style={{
-                  padding: 12,
-                  backgroundColor: '#2563eb',
-                  color: 'white',
-                  border: 'none',
-                  borderRadius: 8,
-                  fontSize: 16,
-                  cursor: 'pointer',
-                  flexGrow: 1,
-                  fontWeight: 700,
-                  letterSpacing: 0.5
-                }}
-              >
-                Submit Prescription
-              </button>
-              <button
-                type="button"
-                onClick={downloadPrescription}
-                style={{
-                  padding: 12,
-                  backgroundColor: '#10b981',
-                  color: 'white',
-                  border: 'none',
-                  borderRadius: 8,
-                  fontSize: 16,
-                  cursor: 'pointer',
-                  flexGrow: 1,
-                  fontWeight: 700,
-                  letterSpacing: 0.5
-                }}
-              >
-                Download
-              </button>
-              <button
-                type="button"
-                onClick={printPrescription}
-                style={{
-                  padding: 12,
-                  backgroundColor: '#f59e0b',
-                  color: 'white',
-                  border: 'none',
-                  borderRadius: 8,
-                  fontSize: 16,
-                  cursor: 'pointer',
-                  flexGrow: 1,
-                  fontWeight: 700,
-                  letterSpacing: 0.5
-                }}
-              >
-                Print
-              </button>
-            </div>
-            
-          </form>
+          </div>
         )}
       </div>
-    </div>
-    
+    </PortalShell>
   );
-};
-
-export default PrescriptionPage;
+}

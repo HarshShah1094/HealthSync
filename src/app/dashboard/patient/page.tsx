@@ -1,23 +1,41 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
+import {
+  Calendar,
+  CalendarPlus,
+  CheckCircle2,
+  Clock,
+  Edit3,
+  FileBadge,
+  LayoutDashboard,
+  Trash2,
+} from 'lucide-react';
+import {
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  Tooltip,
+  ResponsiveContainer,
+  Cell,
+} from 'recharts';
+import PortalShell, { NavItem } from '@/app/components/PortalShell';
+import { DashboardSkeleton } from '@/app/components/SkeletonLoader';
+import { useToast } from '@/app/components/ToastContext';
 
 interface PatientDetails {
   name: string;
-  patientName: string;
   age: string;
-  gender: string;
   bloodGroup: string;
-  symptoms: string;
-  preferredDate: string;
-  preferredTime: string;
 }
 
 interface UserData {
   firstName: string;
   lastName: string;
   fullName: string;
+  name?: string;
   email: string;
   role: string;
   age?: string;
@@ -29,7 +47,7 @@ interface Appointment {
   preferredDate: string;
   preferredTime: string;
   status: string;
-  doctorName: string;
+  doctorName?: string | null;
   patientName?: string;
   createdAt: string;
 }
@@ -40,138 +58,26 @@ interface CaseNumber {
   patientDetails?: PatientDetails;
 }
 
-const Navbar: React.FC = () => {
-  const router = useRouter();
-  const [userData, setUserData] = useState<UserData | null>(null);
+const patientNavItems: NavItem[] = [
+  { label: 'Dashboard', href: '/dashboard/patient', icon: LayoutDashboard },
+  { label: 'Appointments', href: '/patient/appointments', icon: Calendar },
+  { label: 'Book Appointment', href: '/patient/appointments/new', icon: CalendarPlus },
+];
 
-  useEffect(() => {
-    const fetchUserData = async () => {
-      const email = localStorage.getItem('userEmail');
-      if (!email) {
-        router.push('/auth/signup');
-        return;
-      }
-      
-      try {
-        const response = await fetch(`/api/user?email=${email}`);
-        if (response.ok) {
-          const data = await response.json();
-          setUserData(data);
-        }
-      } catch (error) {
-        console.error('Error fetching user data:', error);
-      }
-    };
-
-    fetchUserData();
-  }, [router]);
-
-  const handleLogout = () => {
-    localStorage.removeItem('userEmail');
-    router.push('/auth/signup');
-  };
-
-  return (
-    <nav style={{
-      position: 'fixed',
-      top: 0,
-      left: 0,
-      right: 0,
-      height: '64px',
-      backgroundColor: 'white',
-      boxShadow: '0 1px 3px rgba(0,0,0,0.1)',
-      display: 'flex',
-      alignItems: 'center',
-      padding: '0 24px',
-      zIndex: 1000
-    }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: '24px', width: '100%' }}>
-        <div style={{ 
-          color: '#2563eb', 
-          fontWeight: 700, 
-          fontSize: '20px',
-          cursor: 'pointer'
-        }} onClick={() => router.push('/dashboard/patient')}>
-          Patient Portal
-        </div>
-        <div style={{ display: 'flex', gap: '16px', marginLeft: 'auto', alignItems: 'center' }}>
-          {userData?.firstName && (
-            <div style={{ 
-              color: '#1e293b',
-              fontWeight: 500,
-              fontSize: '16px',
-              marginRight: '16px'
-            }}>
-              Welcome, {userData.firstName}
-            </div>
-          )}
-          <button
-            onClick={() => router.push('/dashboard/patient')}
-            style={{
-              padding: '8px 16px',
-              background: 'transparent',
-              color: '#2563eb',
-              border: 'none',
-              borderRadius: '4px',
-              cursor: 'pointer',
-              fontWeight: 500
-            }}
-          >
-            Dashboard
-          </button>
-          <button
-            onClick={() => router.push('/patient/appointments')}
-            style={{
-              padding: '8px 16px',
-              background: 'transparent',
-              color: '#2563eb',
-              border: 'none',
-              borderRadius: '4px',
-              cursor: 'pointer',
-              fontWeight: 500
-            }}
-          >
-            Appointments
-          </button>
-          <button
-            onClick={handleLogout}
-            style={{
-              padding: '8px 16px',
-              background: '#ef4444',
-              color: 'white',
-              border: 'none',
-              borderRadius: '4px',
-              cursor: 'pointer',
-              fontWeight: 500
-            }}
-          >
-            Logout
-          </button>
-        </div>
-      </div>
-    </nav>
-  );
+const STATUS_BADGE: Record<string, string> = {
+  accepted: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/80 dark:text-emerald-300',
+  completed: 'bg-cyan-100 text-cyan-700 dark:bg-cyan-950/80 dark:text-cyan-300',
+  rejected: 'bg-rose-100 text-rose-700 dark:bg-rose-950/80 dark:text-rose-300',
+  cancelled: 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300',
+  pending: 'bg-amber-100 text-amber-700 dark:bg-amber-950/80 dark:text-amber-300',
 };
 
-const Card: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => {
-  return (
-    <div style={{
-      backgroundColor: 'white',
-      borderRadius: '8px',
-      padding: '24px',
-      boxShadow: '0 1px 3px rgba(0,0,0,0.1)',
-      width: '100%',
-      maxWidth: '600px'
-    }}>
-      <h2 style={{ color: '#2563eb', fontWeight: 700, marginBottom: 16 }}>{title}</h2>
-      {children}
-    </div>
-  );
-};
-
-const PatientDashboard: React.FC = () => {
+export default function PatientDashboard() {
   const router = useRouter();
+  const { showToast } = useToast();
+  const [userName, setUserName] = useState('Patient');
   const [appointments, setAppointments] = useState<Appointment[]>([]);
+  const [allRequests, setAllRequests] = useState<Appointment[]>([]);
   const [previousAppointments, setPreviousAppointments] = useState<Appointment[]>([]);
   const [caseNumber, setCaseNumber] = useState<CaseNumber | null>(null);
   const [loading, setLoading] = useState(true);
@@ -182,41 +88,52 @@ const PatientDashboard: React.FC = () => {
       try {
         const userEmail = localStorage.getItem('userEmail');
         if (!userEmail) {
-          throw new Error('User not logged in');
+          router.replace('/auth/signin');
+          return;
         }
 
-        // Fetch user data to get the full name and other details
-        const userResponse = await fetch(`/api/user?email=${userEmail}`);
-        if (!userResponse.ok) {
-          throw new Error('Failed to fetch user data');
-        }
-        const userData = await userResponse.json();
-
-        // Build the case number query URL with all available patient details
-        const caseNumberParams = new URLSearchParams({
-          name: userData.fullName
+        const userResponse = await fetch(`/api/user?email=${encodeURIComponent(userEmail)}`, {
+          credentials: 'include',
         });
+        if (!userResponse.ok) throw new Error('Failed to fetch user data');
+
+        const userData: UserData = await userResponse.json();
+        const patientName = userData.fullName || userData.name || '';
+        setUserName(userData.firstName || patientName || 'Patient');
+
+        const caseNumberParams = new URLSearchParams();
+        if (patientName) caseNumberParams.append('name', patientName);
         if (userData.age) caseNumberParams.append('age', userData.age);
         if (userData.bloodGroup) caseNumberParams.append('bloodGroup', userData.bloodGroup);
 
-        const [appointmentsRes, previousRes, caseNumberRes] = await Promise.all([
-          fetch(`/api/appointments?email=${userEmail}&role=patient`),
-          fetch(`/api/appointments/previous?email=${userEmail}`),
-          fetch(`/api/prescriptions/patient-case?${caseNumberParams.toString()}`)
+        const [requestsRes, previousRes, caseNumberRes] = await Promise.all([
+          fetch(`/api/appointment-requests?email=${encodeURIComponent(userEmail)}`, {
+            credentials: 'include',
+          }),
+          fetch(`/api/appointments/previous?email=${encodeURIComponent(userEmail)}`, {
+            credentials: 'include',
+          }),
+          patientName
+            ? fetch(`/api/prescriptions/patient-case?${caseNumberParams.toString()}`, {
+                credentials: 'include',
+              })
+            : Promise.resolve(null),
         ]);
 
-        if (!appointmentsRes.ok || !previousRes.ok || !caseNumberRes.ok) {
-          throw new Error('Failed to fetch data');
+        if (!requestsRes.ok || !previousRes.ok || (caseNumberRes && !caseNumberRes.ok)) {
+          throw new Error('Failed to fetch dashboard data');
         }
 
-        const [appointmentsData, previousData, caseNumberData] = await Promise.all([
-          appointmentsRes.json(),
+        const [requestsData, previousData, caseNumberData] = await Promise.all([
+          requestsRes.json(),
           previousRes.json(),
-          caseNumberRes.json()
+          caseNumberRes ? caseNumberRes.json() : Promise.resolve({ caseNumber: null, exists: false }),
         ]);
 
-        setAppointments(appointmentsData);
-        setPreviousAppointments(previousData);
+        const list: Appointment[] = Array.isArray(requestsData) ? requestsData : [];
+        setAllRequests(list);
+        setAppointments(list.filter((a) => a.status === 'pending' || a.status === 'accepted'));
+        setPreviousAppointments(Array.isArray(previousData) ? previousData : []);
         setCaseNumber(caseNumberData);
       } catch (err) {
         setError(err instanceof Error ? err.message : 'An error occurred');
@@ -226,252 +143,264 @@ const PatientDashboard: React.FC = () => {
     };
 
     fetchData();
-  }, []);
+  }, [router]);
 
-  if (loading) {
-    return (
-      <div style={{ padding: '32px', textAlign: 'center' }}>
-        Loading...
-      </div>
-    );
-  }
+  const chartData = useMemo(() => {
+    const counts = { Pending: 0, Accepted: 0, Completed: 0, Rejected: 0 };
+    for (const item of allRequests) {
+      if (item.status === 'pending') counts.Pending++;
+      else if (item.status === 'accepted') counts.Accepted++;
+      else if (item.status === 'completed') counts.Completed++;
+      else if (item.status === 'rejected') counts.Rejected++;
+    }
+    return [
+      { name: 'Pending', count: counts.Pending, color: '#f59e0b' },
+      { name: 'Accepted', count: counts.Accepted, color: '#10b981' },
+      { name: 'Completed', count: counts.Completed, color: '#06b6d4' },
+      { name: 'Rejected', count: counts.Rejected, color: '#f43f5e' },
+    ];
+  }, [allRequests]);
 
-  if (error) {
-    return (
-      <div style={{ padding: '32px', color: '#ef4444' }}>
-        {error}
-      </div>
-    );
-  }
+  const formatDate = (value?: string) => {
+    if (!value) return '-';
+    const d = new Date(value);
+    return isNaN(d.getTime()) ? value : d.toLocaleDateString('en-GB');
+  };
+
+  const handleCancel = async (id: string) => {
+    if (!confirm('Are you sure you want to cancel this appointment?')) return;
+    try {
+      const response = await fetch(`/api/appointment-requests/${id}`, {
+        method: 'DELETE',
+        credentials: 'include',
+      });
+      if (!response.ok) throw new Error('Failed to cancel appointment');
+      setAppointments((prev) => prev.filter((a) => a._id !== id));
+      setAllRequests((prev) => prev.filter((a) => a._id !== id));
+      showToast('Appointment cancelled successfully', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to cancel appointment', 'error');
+    }
+  };
 
   return (
-    <div style={{
-      padding: '32px',
-      background: '#f7faff',
-      minHeight: '100vh',
-      fontFamily: 'Segoe UI, Arial, sans-serif'
-    }}>
-      <div style={{ maxWidth: '800px', margin: '0 auto' }}>
-        <h1 style={{ 
-          fontWeight: 700, 
-          fontSize: 28, 
-          color: '#2563eb', 
-          marginBottom: 24 
-        }}>
-          Patient Dashboard
-        </h1>
-
-        {/* Case Number Card */}
-        <div style={{ 
-          background: 'white', 
-          borderRadius: 12, 
-          boxShadow: '0 2px 8px rgba(0,0,0,0.06)', 
-          padding: 24, 
-          marginBottom: 24 
-        }}>
-          <h2 style={{ color: '#1e293b', marginBottom: 16 }}>Medical History</h2>
-          {caseNumber?.exists ? (
-            <div style={{ 
-              padding: '16px',
-              border: '1px solid #e2e8f0',
-              borderRadius: '8px',
-              background: '#f8fafc'
-            }}>
-              <p style={{ fontWeight: 600, color: '#1e293b', marginBottom: '4px' }}>
-                Case Number: {caseNumber.caseNumber}
-              </p>
-              {caseNumber.patientDetails && (
-                <div style={{ marginTop: '8px' }}>
-                  <p style={{ color: '#64748b', marginBottom: '2px' }}>
-                    Name: {caseNumber.patientDetails.name}
-                  </p>
-                  <p style={{ color: '#64748b', marginBottom: '2px' }}>
-                    Age: {caseNumber.patientDetails.age}
-                  </p>
-                  <p style={{ color: '#64748b' }}>
-                    Blood Group: {caseNumber.patientDetails.bloodGroup}
-                  </p>
-                </div>
-              )}
-            </div>
-          ) : (
-            <p style={{ color: '#64748b', textAlign: 'center', padding: '24px 0' }}>
-              No medical history found.
-            </p>
-          )}
+    <PortalShell
+      roleLabel="Patient Portal"
+      userName={userName}
+      navItems={patientNavItems}
+      accentGradient="from-teal-500 via-cyan-500 to-indigo-600"
+      headerExtra={
+        <button
+          type="button"
+          onClick={() => router.push('/patient/appointments/new')}
+          className="hidden sm:inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-teal-500 to-indigo-600 shadow-md shadow-cyan-500/20 hover:scale-105 transition-transform cursor-pointer"
+        >
+          <CalendarPlus className="w-4 h-4" />
+          Book Visit
+        </button>
+      }
+    >
+      {loading ? (
+        <DashboardSkeleton />
+      ) : error ? (
+        <div className="max-w-3xl mx-auto glass-card rounded-2xl p-6 text-rose-600 dark:text-rose-400">
+          {error}
         </div>
+      ) : (
+        <div className="max-w-7xl mx-auto space-y-6">
+          {/* KPI Cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="rounded-2xl p-5 text-white bg-gradient-to-br from-teal-500 to-cyan-600 shadow-lg shadow-teal-500/20">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold uppercase tracking-wider opacity-85">Case Number</span>
+                <FileBadge className="w-5 h-5 opacity-85" />
+              </div>
+              <div className="text-2xl font-bold mt-2">
+                {caseNumber?.exists ? caseNumber.caseNumber : 'Unassigned'}
+              </div>
+            </div>
 
-        {/* Upcoming Appointments Card */}
-        <div style={{ 
-          background: 'white', 
-          borderRadius: 12, 
-          boxShadow: '0 2px 8px rgba(0,0,0,0.06)', 
-          padding: 24, 
-          marginBottom: 24 
-        }}>
-          <div style={{ 
-            display: 'flex', 
-            justifyContent: 'space-between', 
-            alignItems: 'center', 
-            marginBottom: 16 
-          }}>
-            <h2 style={{ color: '#1e293b' }}>Upcoming Appointments</h2>
-            <button
-              onClick={() => router.push('/patient/appointments/new')}
-              style={{
-                padding: '8px 16px',
-                background: '#2563eb',
-                color: 'white',
-                border: 'none',
-                borderRadius: '4px',
-                cursor: 'pointer',
-                fontWeight: '500'
-              }}
-            >
-              Book New Appointment
-            </button>
+            <div className="rounded-2xl p-5 text-white bg-gradient-to-br from-amber-500 to-orange-500 shadow-lg shadow-amber-500/20">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold uppercase tracking-wider opacity-85">Pending</span>
+                <Clock className="w-5 h-5 opacity-85" />
+              </div>
+              <div className="text-2xl font-bold mt-2">
+                {allRequests.filter((a) => a.status === 'pending').length}
+              </div>
+            </div>
+
+            <div className="rounded-2xl p-5 text-white bg-gradient-to-br from-emerald-500 to-teal-600 shadow-lg shadow-emerald-500/20">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold uppercase tracking-wider opacity-85">Accepted</span>
+                <CheckCircle2 className="w-5 h-5 opacity-85" />
+              </div>
+              <div className="text-2xl font-bold mt-2">
+                {allRequests.filter((a) => a.status === 'accepted').length}
+              </div>
+            </div>
+
+            <div className="rounded-2xl p-5 text-white bg-gradient-to-br from-indigo-500 to-violet-600 shadow-lg shadow-indigo-500/20">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold uppercase tracking-wider opacity-85">Total Visits</span>
+                <Calendar className="w-5 h-5 opacity-85" />
+              </div>
+              <div className="text-2xl font-bold mt-2">{allRequests.length}</div>
+            </div>
           </div>
 
-          {appointments.length === 0 ? (
-            <p style={{ color: '#64748b', textAlign: 'center', padding: '24px 0' }}>
-              No upcoming appointments. Book your first appointment!
-            </p>
-          ) : (
-            <div style={{ display: 'grid', gap: '16px' }}>
-              {appointments.map((appointment) => (
-                <div
-                  key={appointment._id}
-                  style={{
-                    padding: '16px',
-                    border: '1px solid #e2e8f0',
-                    borderRadius: '8px',
-                    background: '#f8fafc'
-                  }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                    <div>
-                      <p style={{ fontWeight: 600, color: '#1e293b', marginBottom: '4px' }}>
-                        Dr. {appointment.doctorName || 'Ketan Patel'}
-                      </p>
-                      <p style={{ color: '#64748b', marginBottom: '4px' }}>
-                        {new Date(appointment.preferredDate).toLocaleDateString('en-GB')} at {appointment.preferredTime}
-                      </p>
-                      <p style={{ 
-                        color: appointment.status === 'accepted' ? '#10b981' : 
-                               appointment.status === 'rejected' ? '#ef4444' : 
-                               '#f59e0b',
-                        fontWeight: 500
-                      }}>
-                        {appointment.status.charAt(0).toUpperCase() + appointment.status.slice(1)}
-                      </p>
-                    </div>
-                    <div>
-                      {appointment.status === 'pending' && (
-                        <button
-                          onClick={() => router.push(`/patient/appointments/${appointment._id}/edit`)}
-                          style={{
-                            padding: '6px 12px',
-                            background: '#2563eb',
-                            color: 'white',
-                            border: 'none',
-                            borderRadius: '4px',
-                            cursor: 'pointer',
-                            fontSize: '14px',
-                            marginRight: '8px'
-                          }}
-                        >
-                          Edit
-                        </button>
-                      )}
-                      {appointment.status === 'pending' && (
-                        <button
-                          onClick={async () => {
-                            if (confirm('Are you sure you want to cancel this appointment?')) {
-                              try {
-                                const response = await fetch(`/api/appointments/${appointment._id}`, {
-                                  method: 'DELETE',
-                                });
-                                if (!response.ok) throw new Error('Failed to cancel appointment');
-                                setAppointments(appointments.filter(a => a._id !== appointment._id));
-                              } catch (err) {
-                                setError(err instanceof Error ? err.message : 'Failed to cancel appointment');
-                              }
-                            }
-                          }}
-                          style={{
-                            padding: '6px 12px',
-                            background: '#ef4444',
-                            color: 'white',
-                            border: 'none',
-                            borderRadius: '4px',
-                            cursor: 'pointer',
-                            fontSize: '14px'
-                          }}
-                        >
-                          Cancel
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* Previous Appointments Card */}
-        <div style={{ 
-          background: 'white', 
-          borderRadius: 12, 
-          boxShadow: '0 2px 8px rgba(0,0,0,0.06)', 
-          padding: 24 
-        }}>
-          <h2 style={{ color: '#1e293b', marginBottom: 16 }}>Previous Appointments</h2>
-          {previousAppointments.length === 0 ? (
-            <p style={{ color: '#64748b', textAlign: 'center', padding: '24px 0' }}>
-              No previous appointments found.
-            </p>
-          ) : (
-            <div style={{ display: 'grid', gap: '16px' }}>
-              {previousAppointments.map((appointment) => (
-                <div
-                  key={appointment._id}
-                  style={{
-                    padding: '16px',
-                    border: '1px solid #e2e8f0',
-                    borderRadius: '8px',
-                    background: '#f8fafc'
-                  }}
-                >
-                  <div>
-                    <p style={{ fontWeight: 600, color: '#1e293b', marginBottom: '4px' }}>
-                      Dr. {appointment.doctorName || 'Ketan Patel'}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            {/* Medical History + Chart */}
+            <div className="lg:col-span-5 space-y-6">
+              <div className="glass-card rounded-2xl p-6">
+                <h2 className="text-lg font-bold text-slate-900 dark:text-white mb-4">Medical Profile</h2>
+                {caseNumber?.exists ? (
+                  <div className="rounded-xl p-4 bg-gradient-to-r from-teal-50 to-cyan-50 dark:from-teal-950/40 dark:to-cyan-950/40 border border-teal-200/70 dark:border-teal-800 space-y-1.5">
+                    <p className="font-bold text-teal-700 dark:text-teal-300">
+                      Case #{caseNumber.caseNumber}
                     </p>
-                    {appointment.patientName && (
-                      <p style={{ color: '#475569', marginBottom: '4px' }}>
-                        Patient: {appointment.patientName}
-                      </p>
+                    {caseNumber.patientDetails && (
+                      <>
+                        <p className="text-sm text-slate-700 dark:text-slate-300">
+                          <strong>Name:</strong> {caseNumber.patientDetails.name}
+                        </p>
+                        <p className="text-sm text-slate-700 dark:text-slate-300">
+                          <strong>Age:</strong> {caseNumber.patientDetails.age || 'N/A'} ·{' '}
+                          <strong>Blood Group:</strong> {caseNumber.patientDetails.bloodGroup || 'N/A'}
+                        </p>
+                      </>
                     )}
-                    <p style={{ color: '#64748b', marginBottom: '4px' }}>
-                      {new Date(appointment.preferredDate).toLocaleDateString('en-GB')} at {appointment.preferredTime}
-                    </p>
-                    <p style={{ 
-                      color: appointment.status === 'accepted' ? '#10b981' : 
-                             appointment.status === 'rejected' ? '#ef4444' : 
-                             '#f59e0b',
-                      fontWeight: 500
-                    }}>
-                      {appointment.status.charAt(0).toUpperCase() + appointment.status.slice(1)}
-                    </p>
                   </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-};
+                ) : (
+                  <p className="text-sm text-slate-500 dark:text-slate-400">
+                    No prescription case number assigned yet.
+                  </p>
+                )}
+              </div>
 
-export default PatientDashboard; 
+              <div className="glass-card rounded-2xl p-6">
+                <h2 className="text-lg font-bold text-slate-900 dark:text-white mb-4">
+                  Appointment Overview
+                </h2>
+                <div className="h-56 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={chartData}>
+                      <XAxis dataKey="name" tick={{ fontSize: 12 }} stroke="#94a3b8" />
+                      <YAxis allowDecimals={false} tick={{ fontSize: 12 }} stroke="#94a3b8" />
+                      <Tooltip />
+                      <Bar dataKey="count" radius={[8, 8, 0, 0]}>
+                        {chartData.map((entry) => (
+                          <Cell key={entry.name} fill={entry.color} />
+                        ))}
+                      </Bar>
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+            </div>
+
+            {/* Upcoming & Previous Appointments */}
+            <div className="lg:col-span-7 space-y-6">
+              <div className="glass-card rounded-2xl p-6">
+                <div className="flex items-center justify-between mb-4">
+                  <h2 className="text-lg font-bold text-slate-900 dark:text-white">Upcoming Appointments</h2>
+                  <button
+                    type="button"
+                    onClick={() => router.push('/patient/appointments/new')}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold text-white bg-gradient-to-r from-teal-500 to-indigo-600 hover:scale-105 transition-transform cursor-pointer"
+                  >
+                    <CalendarPlus className="w-3.5 h-3.5" /> New Request
+                  </button>
+                </div>
+
+                {appointments.length === 0 ? (
+                  <p className="text-sm text-slate-500 dark:text-slate-400 py-6 text-center">
+                    No upcoming appointments. Book your next visit!
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    {appointments.map((appointment) => (
+                      <div
+                        key={appointment._id}
+                        className="rounded-xl p-4 border border-slate-200/80 dark:border-slate-800 bg-white/60 dark:bg-slate-800/50 flex flex-wrap items-center justify-between gap-3 hover:shadow-md transition-shadow"
+                      >
+                        <div className="space-y-1">
+                          <p className="font-semibold text-slate-900 dark:text-white">
+                            {appointment.doctorName ? `Dr. ${appointment.doctorName}` : 'Doctor: To be assigned'}
+                          </p>
+                          <p className="text-sm text-slate-500 dark:text-slate-400">
+                            {formatDate(appointment.preferredDate)} at {appointment.preferredTime}
+                          </p>
+                          <span
+                            className={`inline-block text-xs font-semibold px-2.5 py-0.5 rounded-full capitalize ${
+                              STATUS_BADGE[appointment.status] || STATUS_BADGE.pending
+                            }`}
+                          >
+                            {appointment.status}
+                          </span>
+                        </div>
+
+                        {appointment.status === 'pending' && (
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => router.push(`/patient/appointments/${appointment._id}/edit`)}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-50 text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300 hover:bg-indigo-100 cursor-pointer"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" /> Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleCancel(appointment._id)}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-50 text-rose-700 dark:bg-rose-950/70 dark:text-rose-300 hover:bg-rose-100 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" /> Cancel
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="glass-card rounded-2xl p-6">
+                <h2 className="text-lg font-bold text-slate-900 dark:text-white mb-4">Recent History</h2>
+                {previousAppointments.length === 0 ? (
+                  <p className="text-sm text-slate-500 dark:text-slate-400 py-6 text-center">
+                    No previous appointments found.
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    {previousAppointments.map((appointment) => (
+                      <div
+                        key={appointment._id}
+                        className="rounded-xl p-4 border border-slate-200/80 dark:border-slate-800 bg-white/60 dark:bg-slate-800/50 flex items-center justify-between gap-3"
+                      >
+                        <div>
+                          <p className="font-semibold text-slate-900 dark:text-white">
+                            {appointment.doctorName ? `Dr. ${appointment.doctorName}` : 'Doctor: To be assigned'}
+                          </p>
+                          <p className="text-xs text-slate-500 dark:text-slate-400">
+                            {formatDate(appointment.preferredDate)} at {appointment.preferredTime}
+                          </p>
+                        </div>
+                        <span
+                          className={`text-xs font-semibold px-2.5 py-0.5 rounded-full capitalize ${
+                            STATUS_BADGE[appointment.status] || STATUS_BADGE.pending
+                          }`}
+                        >
+                          {appointment.status}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </PortalShell>
+  );
+}

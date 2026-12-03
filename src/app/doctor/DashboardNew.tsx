@@ -1,72 +1,43 @@
 'use client';
 
-import React, { useState, useRef, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
+import {
+  Bell,
+  Calendar,
+  Check,
+  FilePlus2,
+  LayoutDashboard,
+  Pill,
+  Search,
+  UserPlus,
+  Users,
+  X,
+} from 'lucide-react';
+import {
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  Tooltip,
+  ResponsiveContainer,
+  Cell,
+} from 'recharts';
+import PortalShell, { NavItem } from '@/app/components/PortalShell';
+import { DashboardSkeleton } from '@/app/components/SkeletonLoader';
+import { useToast } from '@/app/components/ToastContext';
 
-interface Patient {
-  id: string;
-  _id?: string;
-  name: string;
-  age: string;
-  gender: string;
-  bloodGroup: string;
-  caseNumber?: string;
-  diagnoses?: string[];
-  treatments?: string[];
-  allergies?: string[];
-  prescriptions?: Prescription[];
-}
-
-interface Appointment {
-  id: string;
-  patient: string;
-  date: string;
-  time: string;
-  status?: string;
-}
-
-interface SearchResult {
-  id: string;
-  type: 'patient' | 'appointment';
-  name?: string;
-  age?: string;
-  patient?: string;
-  date?: string;
-  time?: string;
-}
-
-interface Profile {
-  name: string;
-  specialties: string;
-  hours: string;
-  contact: string;
-}
-
-interface Notification {
-  _id: string;
+interface PrescriptionMedicineItem {
   id?: string;
-  type: string;
-  message: string;
-  createdAt: string;
-  time?: string;
-  requestId?: string;
-  appointmentId?: string;
-}
-
-interface AppointmentRequest {
-  id: string;
-  patientId: string;
-  patientName: string;
-  date: string;
-  time: string;
-  status: 'pending' | 'accepted' | 'rejected';
+  name?: string;
+  quantity?: number | string;
 }
 
 interface Prescription {
   _id: string;
   patientName: string;
-  medicines: string[];
-  diagnosis: string;
+  medicines: Array<PrescriptionMedicineItem | string>;
+  diagnosis?: string;
   createdAt: string;
   age?: string;
   gender?: string;
@@ -78,443 +49,280 @@ interface Prescription {
   doctorName?: string;
 }
 
-// Sidebar component with icons
-interface SidebarProps {
-  open: boolean;
-  onClose: () => void;
+interface Patient {
+  id: string;
+  _id?: string;
+  name: string;
+  age: string;
+  gender: string;
+  bloodGroup: string;
+  caseNumber?: string;
+  diagnoses?: string[];
+  prescriptions?: Prescription[];
 }
 
-const Sidebar: React.FC<SidebarProps> = ({ open, onClose }) => {
+interface AppointmentApiItem {
+  _id: string;
+  patientName?: string;
+  date?: string;
+  time?: string;
+}
+
+interface AppointmentRequestApiItem {
+  _id: string;
+  patientName: string;
+  preferredDate: string;
+  preferredTime: string;
+  createdAt?: string;
+}
+
+interface SearchResult {
+  key: string;
+  id: string;
+  type: 'patient' | 'appointment';
+  name?: string;
+  age?: string;
+  patient?: string;
+  date?: string;
+  time?: string;
+}
+
+interface Notification {
+  _id?: string;
+  id?: string;
+  type: string;
+  message: string;
+  createdAt: string;
+  time?: string;
+  appointmentId?: string;
+}
+
+export const doctorNavItems: NavItem[] = [
+  { label: 'Dashboard', href: '/dashboard/doctor', icon: LayoutDashboard },
+  { label: 'Appointments', href: '/dashboard/doctor/appointments', icon: Calendar },
+  { label: 'Add Patient', href: '/doctor/patients/new', icon: UserPlus },
+  { label: 'Rx Studio', href: '/doctor/prescription', icon: FilePlus2 },
+];
+
+const CHART_COLORS = ['#6366f1', '#06b6d4', '#8b5cf6', '#10b981', '#f59e0b'];
+
+export default function DashboardNew() {
   const router = useRouter();
-  const sidebarRef = useRef<HTMLDivElement>(null);
+  const { showToast } = useToast();
+  const [userName, setUserName] = useState('Doctor');
+  const [loading, setLoading] = useState(true);
 
-  // Close sidebar when clicking outside or on menu bars
-  useEffect(() => {
-    if (!open) return;
-    function handleClick(e: MouseEvent) {
-      if (sidebarRef.current && !sidebarRef.current.contains(e.target as Node)) {
-        onClose();
-      }
-    }
-    function handleKey(e: KeyboardEvent) {
-      if (e.key === 'Escape') onClose();
-    }
-    document.addEventListener('mousedown', handleClick);
-    document.addEventListener('keydown', handleKey);
-    return () => {
-      document.removeEventListener('mousedown', handleClick);
-      document.removeEventListener('keydown', handleKey);
-    };
-  }, [open, onClose]);
+  const [globalSearch, setGlobalSearch] = useState('');
+  const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
 
-  return (
-    <aside
-      ref={sidebarRef}
-      style={{
-        width: 220,
-        backgroundColor: '#1e293b',
-        color: 'white',
-        position: 'fixed',
-        top: 0,
-        left: 0,
-        height: '100vh',
-        zIndex: 1000,
-        transform: open ? 'translateX(0)' : 'translateX(-100%)',
-        transition: 'transform 0.3s cubic-bezier(.4,0,.2,1)',
-        boxShadow: open ? '2px 0 12px rgba(0,0,0,0.08)' : 'none',
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'flex-start',
-        padding: '32px 0 0 0',
-      }}
-      aria-hidden={!open}
-    >
-      <button
-        onClick={onClose}
-        style={{
-          background: 'none',
-          border: 'none',
-          color: '#fff',
-          fontSize: 28,
-          alignSelf: 'flex-end',
-          margin: '0 16px 24px 0',
-          cursor: 'pointer',
-        }}
-        aria-label="Close menu"
-      >
-        &times;
-      </button>
-      <div style={{ width: '100%', paddingLeft: 32 }}>
-        <div style={{ cursor: 'pointer', marginBottom: 32 }} title="Dashboard" onClick={() => { router.push('/doctor'); onClose(); }}>
-          <svg width="32" height="32" fill="white" viewBox="0 0 24 24"><path d="M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8v-10h-8v10zm0-18v6h8V3h-8z"/></svg>
-          <span style={{ marginLeft: 16, fontSize: 18, verticalAlign: 'middle' }}>Dashboard</span>
-        </div>
-        <div style={{ cursor: 'pointer', marginBottom: 32 }} title="Users" onClick={() => { router.push('/dashboard/admin'); onClose(); }}>
-          <svg width="32" height="32" fill="white" viewBox="0 0 24 24"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg>
-          <span style={{ marginLeft: 16, fontSize: 18, verticalAlign: 'middle' }}>Users</span>
-        </div>
-        <div style={{ cursor: 'pointer', marginBottom: 32 }} title="Prescriptions" onClick={() => { router.push('/doctor/prescription'); onClose(); }}>
-          <svg width="32" height="32" fill="white" viewBox="0 0 24 24"><path d="M19 4h-1V2h-2v2H8V2H6v2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 16H5V9h14v11z"/></svg>
-          <span style={{ marginLeft: 16, fontSize: 18, verticalAlign: 'middle' }}>Prescriptions</span>
-        </div>
-        <div style={{ cursor: 'pointer', marginBottom: 32 }} title="Logout" onClick={() => { router.push('/auth/signup'); onClose(); }}>
-          <svg width="32" height="32" fill="white" viewBox="0 0 24 24"><path d="M10 9V5l-7 7 7 7v-4h8V9z"/></svg>
-          <span style={{ marginLeft: 16, fontSize: 18, verticalAlign: 'middle' }}>Logout</span>
-        </div>
-      </div>
-    </aside>
-  );
-};
-
-// Topbar component
-const Topbar: React.FC<{ onMenuClick: () => void; offsetLeft?: number }> = ({ onMenuClick, offsetLeft = 0 }) => {
-  const [userName, setUserName] = React.useState('Loading...');
-  const [searchTerm, setSearchTerm] = React.useState('');
-  const [searchResults, setSearchResults] = React.useState<SearchResult[]>([]);
-  const router = useRouter();
-
-  // On mount, try to get user from localStorage first
-  React.useEffect(() => {
-    const localName = localStorage.getItem('userName');
-    const localEmail = localStorage.getItem('userEmail');
-    if (localName) {
-      setUserName(localName.split(' ')[0]); // Split and take the first name
-    }
-    const fetchUser = async () => {
-      try {
-        let url = '/api/user';
-        if (localEmail) url += `?email=${encodeURIComponent(localEmail)}`;
-        const res = await fetch(url);
-        if (!res.ok) throw new Error('Failed to fetch user');
-        const data = await res.json();
-        setUserName(data.firstName || data.name.split(' ')[0]);
-        localStorage.setItem('userName', data.name || 'Guest');
-      } catch {
-        setUserName('Guest');
-        localStorage.setItem('userName', 'Guest');
-      }
-    };
-    fetchUser();
-  }, []);
-
-  const handleLogout = async () => {
-    try {
-      // Clear all user-related data from localStorage
-      localStorage.removeItem('userName');
-      localStorage.removeItem('userEmail');
-      const res = await fetch('/api/logout', { method: 'POST' });
-      if (res.ok) {
-        // Route to home page after logout
-        router.replace('/');
-      } else {
-        alert('Logout failed');
-      }
-    } catch {
-      alert('Logout failed');
-    }
-  };
-
-  const handleSearch = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const value = e.target.value;
-    setSearchTerm(value);
-    if (value.trim() === '') {
-      setSearchResults([]);
-      return;
-    }
-    // Search patients and appointments
-    try {
-      const [patientsRes, appointmentsRes] = await Promise.all([
-        fetch(`/api/patients?search=${encodeURIComponent(value)}`),
-        fetch(`/api/appointments?search=${encodeURIComponent(value)}`),
-      ]);
-      const patients = patientsRes.ok ? await patientsRes.json() : [];
-      const appointments = appointmentsRes.ok ? await appointmentsRes.json() : [];
-      setSearchResults([
-        ...patients.map((p: Patient) => ({ type: 'patient' as const, ...p })),
-        ...appointments.map((a: Appointment) => ({ type: 'appointment' as const, ...a })),
-      ]);
-    } catch {
-      setSearchResults([]);
-    }
-  };
-
-  return (
-    <header style={{
-      height: 64,
-      backgroundColor: 'white',
-      display: 'flex',
-      alignItems: 'center',
-      padding: '0 24px',
-      borderBottom: '1px solid #e2e8f0',
-      position: 'fixed',
-      top: 0,
-      left: offsetLeft,
-      right: 0,
-      zIndex: 1100,
-      gap: 16,
-    }}>
-      <button
-        onClick={onMenuClick}
-        style={{
-          background: 'none',
-          border: 'none',
-          fontSize: 28,
-          marginRight: 16,
-          cursor: 'pointer',
-          color: '#2563eb',
-        }}
-        aria-label="Open menu"
-      >
-        &#9776;
-      </button>
-      <div style={{ fontWeight: '600', fontSize: 18 }}>
-        Hello, {userName}
-      </div>
-      <input
-        type="search"
-        placeholder="Search Here..."
-        value={searchTerm}
-        onChange={handleSearch}
-        style={{
-          flexGrow: 1,
-          padding: 8,
-          borderRadius: 8,
-          border: '1px solid #cbd5e1',
-          fontSize: 16,
-        }}
-      />
-      {searchResults.length > 0 && (
-        <div style={{
-          position: 'absolute',
-          top: 56,
-          left: 200,
-          right: 24,
-          background: 'white',
-          border: '1px solid #cbd5e1',
-          borderRadius: 8,
-          zIndex: 100,
-          maxHeight: 300,
-          overflowY: 'auto',
-          boxShadow: '0 2px 8px rgba(0,0,0,0.08)'
-        }}>
-          <ul style={{ listStyle: 'none', margin: 0, padding: 8 }}>
-            {searchResults.map((result) => (
-              <li
-                key={result.id}
-                style={{ padding: 8, borderBottom: '1px solid #f1f5f9', cursor: 'pointer' }}
-                onClick={() => {
-                  if (result.type === 'patient') {
-                    router.push(`/doctor/patients?id=${result.id}`);
-                  } else if (result.type === 'appointment') {
-                    router.push(`/doctor/appointments?id=${result.id}`);
-                  }
-                  setSearchResults([]);
-                  setSearchTerm('');
-                }}
-              >
-                {result.type === 'patient' ? (
-                  <span>Patient: <strong>{result.name}</strong> (Age: {result.age})</span>
-                ) : (
-                  <span>Appointment: <strong>{result.patient}</strong> on {result.date} at {result.time}</span>
-                )}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-      <button title="Calendar" style={{ background: 'none', border: 'none', cursor: 'pointer' }}>
-        {/* Calendar Icon */}
-        <svg width="24" height="24" fill="#64748b" viewBox="0 0 24 24"><path d="M19 4h-1V2h-2v2H8V2H6v2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 16H5V9h14v11z"/></svg>
-      </button>
-      <button title="Messages" style={{ background: 'none', border: 'none', cursor: 'pointer' }}>
-        {/* Message Icon */}
-        <svg width="24" height="24" fill="#64748b" viewBox="0 0 24 24"><path d="M20 2H4c-1.1 0-2 .9-2 2v16l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z"/></svg>
-      </button>
-      <button title="Notifications" style={{ background: 'none', border: 'none', cursor: 'pointer' }}>
-        {/* Bell Icon */}
-        <svg width="24" height="24" fill="#64748b" viewBox="0 0 24 24"><path d="M12 22c1.1 0 2-.9 2-2h-4a2 2 0 002 2zm6-6v-5c0-3.07-1.63-5.64-4.5-6.32V4a1.5 1.5 0 00-3 0v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z"/></svg>
-      </button>
-      <button
-        onClick={handleLogout}
-        style={{
-          marginLeft: 'auto',
-          padding: '8px 16px',
-          backgroundColor: '#ef4444',
-          color: 'white',
-          border: 'none',
-          borderRadius: 6,
-          cursor: 'pointer',
-          fontWeight: '600',
-        }}
-      >
-        Logout
-      </button>
-    </header>
-  );
-};
-
-// Card component for sections
-const Card: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => {
-  return (
-    <div style={{
-      backgroundColor: 'white',
-      borderRadius: 16,
-      padding: 24,
-      boxShadow: '0 4px 12px rgba(0,0,0,0.1)',
-      flex: 1,
-      minWidth: 280,
-      marginBottom: 24,
-    }}>
-      <h3 style={{ marginBottom: 16, fontWeight: '600' }}>{title}</h3>
-      {children}
-    </div>
-  );
-};
-
-const DashboardNew: React.FC = () => {
-  const router = useRouter();
-  const [userName, setUserName] = useState('Loading...');
-  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [patientSearch, setPatientSearch] = useState('');
   const [selectedPatient, setSelectedPatient] = useState<Patient | null>(null);
   const [patientResults, setPatientResults] = useState<Patient[]>([]);
-  const [profile, setProfile] = useState<Profile>({
-    name: 'Dr. John Doe',
-    specialties: 'Cardiology',
-    hours: 'Mon-Fri 9am-5pm',
-    contact: 'dr.john@example.com',
-  });
   const [notifications, setNotifications] = useState<Notification[]>([]);
-  const [appointmentRequests, setAppointmentRequests] = useState<AppointmentRequest[]>([]);
   const [prescriptions, setPrescriptions] = useState<Prescription[]>([]);
-  const [loadingPrescriptions, setLoadingPrescriptions] = useState(false);
+  const [pendingCount, setPendingCount] = useState(0);
 
-  // Real-time notifications & Appointment Requests via polling
-  useEffect(() => {
-    const fetchNotificationsAndRequests = async () => {
+  const fetchNotificationsAndRequests = useCallback(async () => {
+    try {
+      let generalNotifications: Notification[] = [];
       try {
-        // Fetch general notifications (tolerant to failures)
-        let generalNotifications: any[] = [];
-        try {
-          const notificationsRes = await fetch('/api/notifications', {
-            method: 'GET',
-            headers: {
-              'Content-Type': 'application/json',
-            },
-            credentials: 'include',
-          });
-          if (notificationsRes.ok) {
-            generalNotifications = await notificationsRes.json();
-          } else {
-            console.warn('Notifications fetch not OK:', notificationsRes.status, notificationsRes.statusText);
-          }
-        } catch (notifErr) {
-          console.warn('Notifications fetch failed, proceeding without notifications:', notifErr);
+        const notificationsRes = await fetch('/api/notifications', { credentials: 'include' });
+        if (notificationsRes.ok) {
+          generalNotifications = await notificationsRes.json();
         }
-
-        // Fetch pending appointment requests
-        const appointmentsRes = await fetch('/api/appointment-requests?status=pending', {
-          method: 'GET',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          credentials: 'include',
-        });
-        
-        if (!appointmentsRes.ok) {
-          console.error('Failed to fetch appointments:', appointmentsRes.status, appointmentsRes.statusText);
-          throw new Error(`Appointments fetch failed: ${appointmentsRes.statusText}`);
-        }
-        const pendingAppointments = await appointmentsRes.json();
-
-        // Fetch prescriptions
-        const prescriptionsRes = await fetch('/api/prescriptions', {
-          method: 'GET',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          credentials: 'include',
-        });
-        
-        if (!prescriptionsRes.ok) {
-          console.error('Failed to fetch prescriptions:', prescriptionsRes.status, prescriptionsRes.statusText);
-          throw new Error(`Prescriptions fetch failed: ${prescriptionsRes.statusText}`);
-        }
-        const fetchedPrescriptions = await prescriptionsRes.json();
-        setPrescriptions(Array.isArray(fetchedPrescriptions) ? fetchedPrescriptions : []);
-
-        const now = new Date();
-
-        // Format appointment requests as notifications
-        const appointmentNotifications = pendingAppointments.map((appointment: any) => ({
-          id: appointment._id,
-          type: 'appointment_request',
-          message: `New appointment request from ${appointment.patientName} for ${new Date(appointment.preferredDate).toLocaleDateString()} at ${appointment.preferredTime}.`,
-          time: appointment.createdAt ? new Date(appointment.createdAt).toLocaleTimeString() : 'Just now',
-          createdAt: appointment.createdAt || now.toISOString(),
-          appointmentId: appointment._id,
-        }));
-
-        // Format prescription notifications
-        const prescriptionNotifications = fetchedPrescriptions.map((prescription: any) => ({
-          id: `prescription-${prescription._id}`,
-          type: 'prescription',
-          message: `Patient ${prescription.patientName} was prescribed for ${prescription.disease}.`,
-          time: prescription.createdAt ? new Date(prescription.createdAt).toLocaleTimeString() : 'Just now',
-          createdAt: prescription.createdAt || now.toISOString(),
-        }));
-
-        // Combine all notifications and sort by creation date
-        const allNotifications = [
-          ...generalNotifications.map((n: any) => ({ ...n, type: n.type || 'general', time: n.time || 'Just now', createdAt: n.createdAt || now.toISOString() })),
-          ...appointmentNotifications,
-          ...prescriptionNotifications,
-        ].filter(notification => {
-           const createdAt = new Date(notification.createdAt);
-           return (now.getTime() - createdAt.getTime()) <= 7 * 24 * 60 * 60 * 1000;
-        }).sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-
-        setNotifications(allNotifications);
-
-      } catch (err) {
-        console.error('Failed to fetch notifications and appointments:', err);
+      } catch {
+        // Proceed without general notifications
       }
-    };
 
-    setLoadingPrescriptions(true); // Indicate loading before initial fetch
-    fetchNotificationsAndRequests();
-    const interval = setInterval(fetchNotificationsAndRequests, 30000); 
-    return () => clearInterval(interval);
+      const [appointmentsRes, prescriptionsRes] = await Promise.all([
+        fetch('/api/appointment-requests?status=pending', { credentials: 'include' }),
+        fetch('/api/prescriptions', { credentials: 'include' }),
+      ]);
+
+      if (!appointmentsRes.ok || !prescriptionsRes.ok) {
+        throw new Error('Failed to load clinical data');
+      }
+
+      const pendingAppointments: AppointmentRequestApiItem[] = await appointmentsRes.json();
+      const fetchedPrescriptions: Prescription[] = await prescriptionsRes.json();
+      setPendingCount(Array.isArray(pendingAppointments) ? pendingAppointments.length : 0);
+      setPrescriptions(Array.isArray(fetchedPrescriptions) ? fetchedPrescriptions : []);
+
+      const now = new Date();
+      const appointmentNotifications: Notification[] = pendingAppointments.map((appointment) => ({
+        id: appointment._id,
+        type: 'appointment_request',
+        message: `Appointment request from ${appointment.patientName} on ${new Date(appointment.preferredDate).toLocaleDateString('en-GB')} at ${appointment.preferredTime}`,
+        time: appointment.createdAt ? new Date(appointment.createdAt).toLocaleTimeString() : 'Just now',
+        createdAt: appointment.createdAt || now.toISOString(),
+        appointmentId: appointment._id,
+      }));
+
+      const prescriptionNotifications: Notification[] = fetchedPrescriptions.map((prescription) => ({
+        id: `prescription-${prescription._id}`,
+        type: 'prescription',
+        message: `Rx issued for ${prescription.patientName}${prescription.disease ? ` (${prescription.disease})` : ''}`,
+        time: prescription.createdAt ? new Date(prescription.createdAt).toLocaleTimeString() : 'Just now',
+        createdAt: prescription.createdAt || now.toISOString(),
+      }));
+
+      const allNotifications = [
+        ...generalNotifications.map((n) => ({
+          ...n,
+          id: n.id || n._id,
+          type: n.type || 'general',
+          time: n.time || 'Just now',
+          createdAt: n.createdAt || now.toISOString(),
+        })),
+        ...appointmentNotifications,
+        ...prescriptionNotifications,
+      ]
+        .filter((n) => now.getTime() - new Date(n.createdAt).getTime() <= 7 * 24 * 60 * 60 * 1000)
+        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+      setNotifications(allNotifications);
+    } catch (err) {
+      console.error('Failed to fetch doctor dashboard data:', err);
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  // Handle accepting or rejecting appointments from notifications
-  const handleRequestAction = async (appointmentId: string | undefined, status: 'accepted' | 'rejected') => {
-    if (!appointmentId) return;
-    
-    // Optimistically update UI: remove the appointment notification from the list
-    setNotifications((prevNotifications: Notification[]) => 
-      prevNotifications.filter((n: Notification) => !(n.type === 'appointment_request' && n.appointmentId === appointmentId))
-    );
+  useEffect(() => {
+    fetchNotificationsAndRequests();
+    const interval = setInterval(fetchNotificationsAndRequests, 30000);
+    return () => clearInterval(interval);
+  }, [fetchNotificationsAndRequests]);
+
+  useEffect(() => {
+    const localEmail = localStorage.getItem('userEmail');
+    const localName = localStorage.getItem('userName');
+    const userRole = localStorage.getItem('userRole');
+
+    if (!localEmail || userRole !== 'doctor') {
+      router.replace('/auth/signin');
+      return;
+    }
+
+    if (localName) setUserName(localName);
+
+    const fetchUser = async () => {
+      try {
+        const res = await fetch(`/api/user?email=${encodeURIComponent(localEmail)}`, {
+          credentials: 'include',
+        });
+        if (!res.ok) {
+          if (res.status === 401 || res.status === 404) router.replace('/auth/signin');
+          return;
+        }
+        const data = await res.json();
+        if (data.name) {
+          setUserName(data.name);
+          localStorage.setItem('userName', data.name);
+        }
+      } catch {
+        // keep cached name
+      }
+    };
+    fetchUser();
+  }, [router]);
+
+  const handleGlobalSearch = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const value = e.target.value;
+    setGlobalSearch(value);
+    if (!value.trim()) {
+      setSearchResults([]);
+      return;
+    }
 
     try {
-      // Call the backend API to update the appointment request status
-      const res = await fetch(`/api/appointment-requests/${appointmentId}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status }),
-      });
+      const [patientsRes, appointmentsRes] = await Promise.all([
+        fetch(`/api/patients?search=${encodeURIComponent(value)}`, { credentials: 'include' }),
+        fetch(`/api/appointments?search=${encodeURIComponent(value)}`, { credentials: 'include' }),
+      ]);
+      const patients: Patient[] = patientsRes.ok ? await patientsRes.json() : [];
+      const appointments: AppointmentApiItem[] = appointmentsRes.ok ? await appointmentsRes.json() : [];
 
-      if (!res.ok) {
-        console.error(`Failed to update appointment ${appointmentId} status to ${status}`);
-        // Consider adding the notification back or showing an error message here
-      }
-    } catch (err) {
-      console.error(`Error updating appointment ${appointmentId} status:`, err);
-      // Consider adding the notification back or showing an error message here
+      setSearchResults([
+        ...patients.map((p, idx) => ({
+          key: `patient-${p.id || idx}`,
+          id: String(p.id || ''),
+          type: 'patient' as const,
+          name: p.name,
+          age: p.age,
+        })),
+        ...appointments.map((a) => ({
+          key: `appointment-${a._id}`,
+          id: String(a._id),
+          type: 'appointment' as const,
+          patient: a.patientName || 'Unknown',
+          date: a.date ? new Date(a.date).toLocaleDateString('en-GB') : '-',
+          time: a.time || '-',
+        })),
+      ]);
+    } catch {
+      setSearchResults([]);
     }
   };
 
-  // Simulate patient search (replace with API integration)
+  const handleRequestAction = async (appointmentId: string | undefined, status: 'accepted' | 'rejected') => {
+    if (!appointmentId) return;
+
+    setNotifications((prev) =>
+      prev.filter((n) => !(n.type === 'appointment_request' && n.appointmentId === appointmentId))
+    );
+    setPendingCount((c) => Math.max(0, c - 1));
+
+    try {
+      const res = await fetch(`/api/appointment-requests/${appointmentId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          status,
+          doctorName: localStorage.getItem('userName') || undefined,
+          doctorEmail: localStorage.getItem('userEmail') || undefined,
+        }),
+      });
+
+      if (!res.ok) throw new Error('Failed to update appointment');
+      showToast(`Appointment request ${status}`, status === 'accepted' ? 'success' : 'info');
+    } catch {
+      showToast('Could not update appointment request', 'error');
+      await fetchNotificationsAndRequests();
+    }
+  };
+
+  const uniquePatients = useMemo(() => {
+    const map = new Map<string, Patient>();
+    for (const p of prescriptions) {
+      const key = JSON.stringify([p.patientName, p.caseNumber || '']);
+      if (!map.has(key)) {
+        map.set(key, {
+          id: key,
+          name: p.patientName,
+          age: p.age || '-',
+          gender: p.gender || '-',
+          bloodGroup: p.bloodGroup || '-',
+          caseNumber: p.caseNumber || '',
+        });
+      }
+    }
+    return Array.from(map.values());
+  }, [prescriptions]);
+
+  const diagnosisChartData = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const p of prescriptions) {
+      const label = (p.disease || '').trim() || 'General';
+      counts.set(label, (counts.get(label) || 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 5)
+      .map(([name, count]) => ({ name, count }));
+  }, [prescriptions]);
+
   const handlePatientSearch = (e: React.ChangeEvent<HTMLInputElement>) => {
     const value = e.target.value;
     setPatientSearch(value);
@@ -522,310 +330,327 @@ const DashboardNew: React.FC = () => {
       setPatientResults([]);
       return;
     }
-    // Search patients from prescriptions
-    const uniquePatients = Array.from(
-      new Set(prescriptions.map((p: Prescription) => `${p.patientName}|${p.age || '-'}|${p.gender || '-'}|${p.bloodGroup || '-'}|${p.caseNumber || '-'}`))
-    ).map(key => {
-      const [name, age, gender, bloodGroup, caseNumber] = key.split('|');
-      return {
-        id: key,
-        name,
-        age,
-        gender,
-        bloodGroup,
-        caseNumber,
-      };
-    });
+    const q = value.toLowerCase();
     setPatientResults(
-      uniquePatients.filter(p => 
-        p.name.toLowerCase().includes(value.toLowerCase()) ||
-        p.caseNumber.toLowerCase().includes(value.toLowerCase())
+      uniquePatients.filter(
+        (p) => p.name.toLowerCase().includes(q) || (p.caseNumber || '').toLowerCase().includes(q)
       )
     );
   };
 
-  // Simulate selecting a patient
   const handleSelectPatient = (patient: Patient) => {
-    // Filter all prescriptions for this patient (match only by patientName and caseNumber)
-    const patientPrescriptions = prescriptions.filter((p: Prescription) =>
-      p.patientName === patient.name && p.caseNumber === patient.caseNumber
+    const patientPrescriptions = prescriptions.filter(
+      (p) => p.patientName === patient.name && (p.caseNumber || '') === (patient.caseNumber || '')
     );
+
     setSelectedPatient({
       ...patient,
-      diagnoses: Array.from(new Set(patientPrescriptions.map((p: Prescription) => p.disease || '').filter(Boolean))),
-      treatments: [], // Not available in prescription data
-      allergies: [], // Not available in prescription data
-      prescriptions: patientPrescriptions.map((pres: Prescription) => ({
-        _id: pres._id,
-        patientName: pres.patientName,
-        medicines: pres.medicines,
-        diagnosis: pres.diagnosis,
-        createdAt: pres.createdAt,
+      diagnoses: Array.from(new Set(patientPrescriptions.map((p) => p.disease || '').filter(Boolean))),
+      prescriptions: patientPrescriptions.map((pres) => ({
+        ...pres,
         date: pres.date || (pres.createdAt ? new Date(pres.createdAt).toLocaleDateString('en-GB') : '-'),
         notes: pres.notes || '',
         disease: pres.disease || '',
-        age: pres.age || '-',
-        gender: pres.gender || '-',
-        bloodGroup: pres.bloodGroup || '-',
-        doctorName: pres.doctorName || '',
-        caseNumber: pres.caseNumber || '',
       })),
     });
     setPatientSearch('');
     setPatientResults([]);
   };
 
-  // Simulate profile update (no backend yet)
-  const handleProfileChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-    const { name, value } = e.target;
-    setProfile(prev => ({ ...prev, [name]: value }));
-  };
-  const handleProfileSave = (e: React.FormEvent) => {
-    e.preventDefault();
-    // Placeholder for save logic
-    alert('Profile updated! (not yet saved to backend)');
+  const handleSelectPatientByName = (name: string) => {
+    const match = uniquePatients.find((p) => p.name.toLowerCase() === name.toLowerCase());
+    if (match) handleSelectPatient(match);
+    else setPatientSearch(name);
   };
 
-  // Fetch user data on component mount
-  useEffect(() => {
-    const localEmail = localStorage.getItem('userEmail');
-    const localName = localStorage.getItem('userName');
-    const userRole = localStorage.getItem('userRole');
-
-    if (!localEmail || !userRole || userRole !== 'doctor') {
-      router.push('/auth/signin');
-      return;
-    }
-
-    // Set name from localStorage initially
-    if (localName) {
-      setUserName(localName.split(' ')[0]);
-    }
-
-    // Then fetch latest user data
-    const fetchUser = async () => {
-      try {
-        console.log('Fetching user data for:', localEmail);
-        const res = await fetch(`/api/user?email=${encodeURIComponent(localEmail)}`, {
-          credentials: 'include'
-        });
-        
-        if (!res.ok) {
-          if (res.status === 404) {
-            console.error('User not found');
-            router.push('/auth/signin');
-            return;
-          }
-          throw new Error('Failed to fetch user');
-        }
-        
-        const data = await res.json();
-        console.log('User data received:', data);
-        
-        if (data && (data.firstName || data.name)) {
-          const displayName = data.firstName || data.name.split(' ')[0];
-          setUserName(displayName);
-          // Update localStorage with latest data
-          localStorage.setItem('userName', data.name);
-          localStorage.setItem('userRole', data.role);
-}
-      } catch (error) {
-        console.error('Error fetching user data:', error);
-        setUserName('Doctor'); // Fallback name
-      }
-    };
-
-    fetchUser();
-  }, []); // Run only once on mount
+  const searchBar = (
+    <div className="relative w-full max-w-sm hidden sm:block">
+      <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+      <input
+        type="search"
+        placeholder="Quick search patients or visits..."
+        value={globalSearch}
+        onChange={handleGlobalSearch}
+        className="w-full pl-9 pr-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-800/80 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+      />
+      {searchResults.length > 0 && (
+        <div className="absolute top-11 left-0 right-0 glass-card rounded-2xl max-h-72 overflow-y-auto z-50 p-1.5">
+          {searchResults.map((result) => (
+            <button
+              key={result.key}
+              type="button"
+              onClick={() => {
+                if (result.type === 'patient' && result.name) {
+                  handleSelectPatientByName(result.name);
+                } else {
+                  router.push('/dashboard/doctor/appointments');
+                }
+                setSearchResults([]);
+                setGlobalSearch('');
+              }}
+              className="w-full text-left px-3 py-2 rounded-xl text-sm hover:bg-indigo-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+            >
+              {result.type === 'patient' ? (
+                <span>Patient: <strong>{result.name}</strong> {result.age ? `(Age: ${result.age})` : ''}</span>
+              ) : (
+                <span>Appointment: <strong>{result.patient}</strong> · {result.date} {result.time}</span>
+              )}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 
   return (
-    <div style={{ display: 'flex', height: '100vh', backgroundColor: '#f1f5f9', flexDirection: 'column' }}>
-      <Sidebar open={sidebarOpen} onClose={() => setSidebarOpen(false)} />
-      <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
-        <div style={{ flex: 1, paddingTop: 64, paddingLeft: 24, paddingRight: 24, overflowY: 'auto', marginLeft: sidebarOpen ? 220 : 0, transition: 'margin-left 0.3s cubic-bezier(.4,0,.2,1)' }}>
-          <Topbar onMenuClick={() => setSidebarOpen(true)} offsetLeft={sidebarOpen ? 220 : 0} />
-          <div style={{ display: 'flex', gap: 24, marginTop: 24, flexWrap: 'wrap', justifyContent: 'center' }}>
-            {/* Patient Medical History & Prescription History */}
-            <Card title="Patient Medical History & Prescriptions">
-              <div style={{ marginBottom: 16 }}>
-                <input
-                  type="search"
-                  placeholder="Search patient by name..."
-                  value={patientSearch}
-                  onChange={handlePatientSearch}
-                  style={{ padding: 8, borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 16, width: '100%' }}
-                />
-                {patientResults.length > 0 && (
-                  <div style={{ maxHeight: 400, overflowY: 'auto', marginTop: 8 }}>
-                    <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
-                      {patientResults.map(p => (
-                        <li
-                          key={p.id}
-                          style={{
-                            padding: 8,
-                            borderBottom: '1px solid #e5e7eb',
-                            cursor: 'pointer',
-                            background: '#f9fafb',
-                            transition: 'background 0.2s',
-                          }}
-                          onMouseOver={e => (e.currentTarget.style.background = '#e0e7ff')}
-                          onMouseOut={e => (e.currentTarget.style.background = '#f9fafb')}
-                          onClick={() => handleSelectPatient(p)}
-                        >
-                          {p.caseNumber ? `[Case #${p.caseNumber}] ` : ''}{p.name} (Age: {p.age})
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
+    <PortalShell
+      roleLabel="Doctor Portal"
+      userName={userName}
+      navItems={doctorNavItems}
+      accentGradient="from-indigo-500 via-violet-500 to-cyan-500"
+      headerExtra={searchBar}
+    >
+      {loading ? (
+        <DashboardSkeleton />
+      ) : (
+        <div className="max-w-7xl mx-auto space-y-6">
+          {/* KPI Summary */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="rounded-2xl p-5 text-white bg-gradient-to-br from-amber-500 to-orange-500 shadow-lg shadow-amber-500/20">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold uppercase tracking-wider opacity-85">Pending Requests</span>
+                <Calendar className="w-5 h-5 opacity-85" />
               </div>
-              {selectedPatient ? (
-                <div>
+              <div className="text-2xl font-bold mt-2">{pendingCount}</div>
+            </div>
+
+            <div className="rounded-2xl p-5 text-white bg-gradient-to-br from-indigo-500 to-violet-600 shadow-lg shadow-indigo-500/20">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold uppercase tracking-wider opacity-85">Prescriptions</span>
+                <Pill className="w-5 h-5 opacity-85" />
+              </div>
+              <div className="text-2xl font-bold mt-2">{prescriptions.length}</div>
+            </div>
+
+            <div className="rounded-2xl p-5 text-white bg-gradient-to-br from-teal-500 to-cyan-600 shadow-lg shadow-teal-500/20">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold uppercase tracking-wider opacity-85">Tracked Patients</span>
+                <Users className="w-5 h-5 opacity-85" />
+              </div>
+              <div className="text-2xl font-bold mt-2">{uniquePatients.length}</div>
+            </div>
+
+            <div className="rounded-2xl p-5 text-white bg-gradient-to-br from-emerald-500 to-teal-600 shadow-lg shadow-emerald-500/20">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold uppercase tracking-wider opacity-85">7-Day Alerts</span>
+                <Bell className="w-5 h-5 opacity-85" />
+              </div>
+              <div className="text-2xl font-bold mt-2">{notifications.length}</div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            {/* Left Column: Patient History Lookup + Analytics */}
+            <div className="lg:col-span-6 space-y-6">
+              <div className="glass-card rounded-2xl p-6 space-y-4">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+                    Patient Medical History
+                  </h2>
                   <button
-                    onClick={() => setSelectedPatient(null)}
-                    style={{
-                      backgroundColor: '#ef4444',
-                      color: 'white',
-                      border: 'none',
-                      borderRadius: 6,
-                      padding: '6px 12px',
-                      cursor: 'pointer',
-                      marginBottom: 12,
-                      fontWeight: '600',
-                    }}
-                    aria-label="Close patient medical history"
+                    type="button"
+                    onClick={() => router.push('/doctor/prescription')}
+                    className="px-3.5 py-1.5 rounded-xl text-xs font-semibold text-white bg-gradient-to-r from-indigo-500 to-cyan-500 hover:scale-105 transition-transform cursor-pointer"
                   >
-                    Close
+                    + New Rx
                   </button>
-                  <div style={{ marginBottom: 8 }}><strong>Case Number:</strong> {selectedPatient.caseNumber || 'Not Assigned'}</div>
-                  <div style={{ marginBottom: 8 }}><strong>Name:</strong> {selectedPatient.name}</div>
-                  {selectedPatient.age && selectedPatient.age !== '-' && (
-                    <div style={{ marginBottom: 8 }}><strong>Age:</strong> {selectedPatient.age}</div>
-                  )}
-                  {selectedPatient.gender && selectedPatient.gender !== '-' && (
-                    <div style={{ marginBottom: 8 }}><strong>Gender:</strong> {selectedPatient.gender}</div>
-                  )}
-                  {selectedPatient.bloodGroup && selectedPatient.bloodGroup !== '-' && (
-                    <div style={{ marginBottom: 8 }}><strong>Blood Group:</strong> {selectedPatient.bloodGroup}</div>
-                  )}
-                  {selectedPatient.diagnoses && selectedPatient.diagnoses.length > 0 && selectedPatient.diagnoses.some((d: string) => d && d !== '-') && (
-                    <div style={{ marginBottom: 8 }}><strong>Diagnoses:</strong> {selectedPatient.diagnoses.filter((d: string) => d && d !== '-').join(', ')}</div>
-                  )}
-                  {selectedPatient.treatments && selectedPatient.treatments.length > 0 && selectedPatient.treatments.some((t: string) => t && t !== '-') && (
-                    <div style={{ marginBottom: 8 }}><strong>Treatments:</strong> {selectedPatient.treatments.filter((t: string) => t && t !== '-').join(', ')}</div>
-                  )}
-                  {selectedPatient.allergies && selectedPatient.allergies.length > 0 && selectedPatient.allergies.some((a: string) => a && a !== '-') && (
-                    <div style={{ marginBottom: 8 }}><strong>Allergies:</strong> {selectedPatient.allergies.filter((a: string) => a && a !== '-').join(', ')}</div>
-                  )}
-                  {/* Show prescription details */}
-                  {selectedPatient.prescriptions && selectedPatient.prescriptions.length > 0 && (
-                    <div style={{ marginTop: 16 }}>
-                      <strong>Prescriptions:</strong>
-                      <div style={{ maxHeight: 400, overflowY: 'auto', marginTop: 8 }}>
-                        <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
-                          {selectedPatient.prescriptions.map((pres: any, idx: number) => (
-                            <li key={`prescription-${pres._id || idx}`} style={{ marginBottom: 12, padding: 12, background: '#f9fafb', borderRadius: 8, boxShadow: '0 1px 4px rgba(0,0,0,0.04)' }}>
-                              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
-                                <div><strong>Date:</strong> {pres.date || '-'}</div>
-                                <div><strong>Case #:</strong> {pres.caseNumber ? pres.caseNumber : "Not Assigned"}</div>
-                              </div>
-                              <div><strong>Medicines:</strong> {Array.isArray(pres.medicines) && pres.medicines.length > 0 ? (
-                                pres.medicines.map((med: any, i: number) => (
-                                  <span key={`medicine-${pres._id || idx}-${i}`}>
-                                    {med.name ? med.name : typeof med === 'string' ? med : ''}{med.quantity ? ` x${med.quantity}` : ''}{i < pres.medicines.length - 1 ? ', ' : ''}
-                                  </span>
-                                ))
-                              ) : '-'}</div>
-                              {pres.disease && <div style={{ marginBottom: '4px' }}><strong>Diagnosis:</strong> {pres.disease}</div>}
-                              <div><strong>Notes:</strong> {pres.notes ? pres.notes : '-'}</div>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
+                </div>
+
+                <div className="relative">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="search"
+                    placeholder="Search patient by name or CASE number..."
+                    value={patientSearch}
+                    onChange={handlePatientSearch}
+                    className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-800/80 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                  {patientResults.length > 0 && (
+                    <div className="mt-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 max-h-56 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+                      {patientResults.map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => handleSelectPatient(p)}
+                          className="w-full text-left px-4 py-2.5 text-sm hover:bg-indigo-50 dark:hover:bg-slate-800 cursor-pointer transition-colors"
+                        >
+                          {p.caseNumber ? (
+                            <span className="font-mono text-xs px-2 py-0.5 rounded bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300 mr-2">
+                              {p.caseNumber}
+                            </span>
+                          ) : null}
+                          <strong>{p.name}</strong> <span className="text-slate-500">(Age: {p.age})</span>
+                        </button>
+                      ))}
                     </div>
                   )}
                 </div>
-              ) : (
-                <div style={{ color: '#64748b' }}>No patient selected.</div>
-              )}
-            </Card>
 
-            {/* Notifications & Alerts */}
-            <Card title="Notifications & Alerts">
-              <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
-                {notifications.length === 0 && (
-                  <li style={{ color: '#64748b', padding: 8 }}>No notifications.</li>
+                {selectedPatient ? (
+                  <div className="space-y-4 animate-fade-in-up">
+                    <div className="flex items-start justify-between rounded-xl p-4 bg-gradient-to-r from-indigo-50 to-cyan-50 dark:from-indigo-950/50 dark:to-cyan-950/40 border border-indigo-200/60 dark:border-indigo-800">
+                      <div className="space-y-1 text-sm">
+                        <p className="font-bold text-base text-indigo-700 dark:text-indigo-300">
+                          {selectedPatient.name}
+                        </p>
+                        <p className="text-slate-600 dark:text-slate-300">
+                          Case: <strong>{selectedPatient.caseNumber || 'Not Assigned'}</strong> · Age: {selectedPatient.age} · Blood: {selectedPatient.bloodGroup}
+                        </p>
+                        {selectedPatient.diagnoses && selectedPatient.diagnoses.length > 0 && (
+                          <p className="text-slate-600 dark:text-slate-300">
+                            <strong>Diagnoses:</strong> {selectedPatient.diagnoses.join(', ')}
+                          </p>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedPatient(null)}
+                        className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-100 dark:hover:bg-rose-950 cursor-pointer"
+                        aria-label="Close patient details"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    {selectedPatient.prescriptions && selectedPatient.prescriptions.length > 0 && (
+                      <div className="max-h-72 overflow-y-auto space-y-2.5 pr-1">
+                        {selectedPatient.prescriptions.map((pres, idx) => (
+                          <div
+                            key={pres._id || idx}
+                            className="rounded-xl p-3.5 border border-slate-200/80 dark:border-slate-800 bg-white/60 dark:bg-slate-800/50 text-sm space-y-1"
+                          >
+                            <div className="flex justify-between font-semibold">
+                              <span>{pres.disease || 'General Consultation'}</span>
+                              <span className="text-xs text-slate-500">{pres.date || '-'}</span>
+                            </div>
+                            <p className="text-slate-600 dark:text-slate-300">
+                              <strong>Medicines:</strong>{' '}
+                              {Array.isArray(pres.medicines) && pres.medicines.length > 0
+                                ? pres.medicines
+                                    .map((med) =>
+                                      typeof med === 'string'
+                                        ? med
+                                        : `${med.name || ''}${med.quantity ? ` x${med.quantity}` : ''}`
+                                    )
+                                    .join(', ')
+                                : '-'}
+                            </p>
+                            {pres.notes && <p className="text-xs text-slate-500">Notes: {pres.notes}</p>}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-sm text-slate-500 dark:text-slate-400 text-center py-6">
+                    Search and select a patient to inspect their medical &amp; Rx history.
+                  </p>
                 )}
-                {notifications.map(n => (
-                  <li key={`${n.type}-${n.id}`} style={{ padding: 8, borderBottom: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <span style={{ fontSize: 20 }}>
-                      {n.type === 'appointment' && '📅'}
-                      {n.type === 'lab' && '🧪'}
-                      {n.type === 'message' && '💬'}
-                      {n.type === 'prescription' && '💊'}
-                      {n.type === 'appointment_request' && '📝'}
-                    </span>
-                    <span>{n.message}</span>
-                    <span style={{ marginLeft: 'auto', color: '#94a3b8', fontSize: 13 }}>{n.time}</span>
-                     {/* Add Accept/Reject buttons next to appointment request notifications */}
-                     {n.type === 'appointment_request' && n.appointmentId && (
-                        <div style={{display: 'flex', gap: '8px'}}>
-                           <button
-                            onClick={() => handleRequestAction(n.appointmentId!, 'accepted')}
-                            style={{
-                              padding: '4px 8px',
-                              background: '#10b981',
-                              color: 'white',
-                              border: 'none',
-                              borderRadius: '4px',
-                              cursor: 'pointer',
-                              fontWeight: '600',
-                              fontSize: '12px'
-                            }}
-                          >
-                            Accept
-                          </button>
-                          <button
-                             onClick={() => handleRequestAction(n.appointmentId!, 'rejected')}
-                             style={{
-                               padding: '4px 8px',
-                               background: '#ef4444',
-                               color: 'white',
-                               border: 'none',
-                               borderRadius: '4px',
-                               cursor: 'pointer',
-                               fontWeight: '600',
-                               fontSize: '12px'
-                             }}
-                          >
-                             Reject
-                          </button>
-                        </div>
-                     )}
-                  </li>
-                ))}
-              </ul>
-              <div style={{ color: '#64748b', marginTop: 8 }}>
-                {notifications.length === 0 ? 'No notifications yet.' : 'Notifications updated periodically.'}
               </div>
-            </Card>
+
+              <div className="glass-card rounded-2xl p-6">
+                <h2 className="text-lg font-bold text-slate-900 dark:text-white mb-4">
+                  Top Prescribed Conditions
+                </h2>
+                {diagnosisChartData.length === 0 ? (
+                  <p className="text-sm text-slate-500 dark:text-slate-400 py-8 text-center">
+                    No prescription analytics available yet.
+                  </p>
+                ) : (
+                  <div className="h-56 w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={diagnosisChartData}>
+                        <XAxis dataKey="name" tick={{ fontSize: 12 }} stroke="#94a3b8" />
+                        <YAxis allowDecimals={false} tick={{ fontSize: 12 }} stroke="#94a3b8" />
+                        <Tooltip />
+                        <Bar dataKey="count" radius={[8, 8, 0, 0]}>
+                          {diagnosisChartData.map((entry, idx) => (
+                            <Cell key={entry.name} fill={CHART_COLORS[idx % CHART_COLORS.length]} />
+                          ))}
+                        </Bar>
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Right Column: Notifications & Alerts */}
+            <div className="lg:col-span-6">
+              <div className="glass-card rounded-2xl p-6">
+                <div className="flex items-center justify-between mb-4">
+                  <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+                    Live Notifications &amp; Requests
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => router.push('/dashboard/doctor/appointments')}
+                    className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                  >
+                    View all appointments →
+                  </button>
+                </div>
+
+                {notifications.length === 0 ? (
+                  <p className="text-sm text-slate-500 dark:text-slate-400 py-10 text-center">
+                    No recent notifications.
+                  </p>
+                ) : (
+                  <div className="space-y-3 max-h-[34rem] overflow-y-auto pr-1">
+                    {notifications.map((n, idx) => (
+                      <div
+                        key={`${n.type}-${n.id || n._id || idx}`}
+                        className="rounded-xl p-4 border border-slate-200/80 dark:border-slate-800 bg-white/60 dark:bg-slate-800/50 flex flex-wrap items-center justify-between gap-3"
+                      >
+                        <div className="flex items-start gap-3 flex-1 min-w-[200px]">
+                          <span className="text-xl leading-none mt-0.5">
+                            {n.type === 'prescription' && '💊'}
+                            {n.type === 'appointment_request' && '📝'}
+                            {n.type !== 'prescription' && n.type !== 'appointment_request' && '🔔'}
+                          </span>
+                          <div>
+                            <p className="text-sm text-slate-800 dark:text-slate-100">{n.message}</p>
+                            <span className="text-xs text-slate-400">{n.time}</span>
+                          </div>
+                        </div>
+
+                        {n.type === 'appointment_request' && n.appointmentId && (
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handleRequestAction(n.appointmentId, 'accepted')}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-500 text-white hover:bg-emerald-600 cursor-pointer"
+                            >
+                              <Check className="w-3.5 h-3.5" /> Accept
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleRequestAction(n.appointmentId, 'rejected')}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-500 text-white hover:bg-rose-600 cursor-pointer"
+                            >
+                              <X className="w-3.5 h-3.5" /> Reject
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
         </div>
-      </div>
-      <style jsx global>{`
-        ul::-webkit-scrollbar {
-          width: 8px;
-        }
-        ul::-webkit-scrollbar-thumb {
-          background: #cbd5e1;
-          border-radius: 4px;
-        }
-        ul::-webkit-scrollbar-track {
-          background: #f9fafb;
-        }
-      `}</style>
-    </div>
+      )}
+    </PortalShell>
   );
-};
-
-export default DashboardNew;
+}

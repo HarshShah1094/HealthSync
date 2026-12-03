@@ -1,31 +1,31 @@
 import { NextRequest, NextResponse } from 'next/server';
-import clientPromise from '../../mongodb';
+import { connectToDatabase } from '@/lib/mongodb';
+import { requireAuth } from '../../utils/jwt';
 
 export async function GET(request: NextRequest) {
-  try {
-    const { searchParams } = new URL(request.url);
-    const userEmail = searchParams.get('email');
+  const auth = requireAuth(request);
+  if (auth.error) return auth.error;
 
-    if (!userEmail) {
+  try {
+    const emailParam = request.nextUrl.searchParams.get('email')?.trim().toLowerCase();
+    const targetEmail =
+      auth.user.role === 'patient' ? auth.user.email.toLowerCase() : emailParam;
+
+    if (!targetEmail) {
       return NextResponse.json({ error: 'Email is required' }, { status: 400 });
     }
 
-    const client = await clientPromise;
-    const db = client.db('prescriptionApp');
-
-    // Get the 5 most recent appointments for the user, regardless of status
-    const previousAppointments = await db.collection('appointmentRequests')
-      .find({
-        requestedBy: userEmail,
-      })
+    const { db } = await connectToDatabase();
+    const previousAppointments = await db
+      .collection('appointmentRequests')
+      .find({ requestedBy: targetEmail })
       .sort({ preferredDate: -1, preferredTime: -1 })
       .limit(5)
       .toArray();
 
     return NextResponse.json(previousAppointments);
-
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Error fetching previous appointments:', error);
-    return NextResponse.json({ error: error.message || 'Failed to fetch previous appointments' }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to fetch previous appointments' }, { status: 500 });
   }
-} 
+}

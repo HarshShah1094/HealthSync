@@ -1,30 +1,32 @@
 import { NextResponse } from 'next/server';
 import { ObjectId } from 'mongodb';
-import clientPromise from '../mongodb';
+import { connectToDatabase } from '@/lib/mongodb';
+import { requireAuth } from '../utils/jwt';
 
-// Collection: appointmentRequests
+const VALID_STATUSES = new Set(['pending', 'accepted', 'rejected', 'completed', 'cancelled']);
 
 // GET /api/appointment-requests
-// Supports filters: email (patient), role, status
 export async function GET(request: Request) {
+  const auth = requireAuth(request);
+  if (auth.error) return auth.error;
+
   try {
     const { searchParams } = new URL(request.url);
-    const email = searchParams.get('email');
-    const role = searchParams.get('role');
+    const email = searchParams.get('email')?.trim().toLowerCase();
     const status = searchParams.get('status');
 
-    const client = await clientPromise;
-    const db = client.db('prescriptionApp');
+    const { db } = await connectToDatabase();
+    const query: Record<string, unknown> = {};
 
-    const query: any = {};
-    if (email) {
+    if (auth.user.role === 'patient') {
+      query.requestedBy = auth.user.email.toLowerCase();
+    } else if (email) {
       query.requestedBy = email;
     }
+
     if (status) {
       query.status = status;
     }
-    // For admin/doctor views you might want broader visibility; keep as-is for now
-    // If role === 'admin' and no specific filter, return recent items
 
     const requests = await db
       .collection('appointmentRequests')
@@ -33,146 +35,137 @@ export async function GET(request: Request) {
       .toArray();
 
     return NextResponse.json(requests);
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('GET /api/appointment-requests error:', error);
-    return NextResponse.json(
-      { error: error.message || 'Failed to fetch appointment requests' },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: 'Failed to fetch appointment requests' }, { status: 500 });
   }
 }
 
 // POST /api/appointment-requests
 export async function POST(request: Request) {
+  const auth = requireAuth(request);
+  if (auth.error) return auth.error;
+
   try {
     const body = await request.json();
-    const {
-      patientName,
-      patientAge,
-      patientGender,
-      patientBloodGroup,
-      preferredDate,
-      preferredTime,
-      notes,
-      requestedBy,
-      doctorEmail,
-      doctorName
-    } = body;
+    const patientName = typeof body.patientName === 'string' ? body.patientName.trim() : '';
+    const preferredDate = typeof body.preferredDate === 'string' ? body.preferredDate : '';
+    const preferredTime = typeof body.preferredTime === 'string' ? body.preferredTime : '';
+    const requestedBy =
+      auth.user.role === 'patient'
+        ? auth.user.email.toLowerCase()
+        : typeof body.requestedBy === 'string'
+        ? body.requestedBy.trim().toLowerCase()
+        : '';
 
     if (!patientName || !preferredDate || !preferredTime || !requestedBy) {
-      return NextResponse.json(
-        { error: 'Missing required fields' },
-        { status: 400 }
-      );
+      return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
     }
 
-    const client = await clientPromise;
-    const db = client.db('prescriptionApp');
-
+    const { db } = await connectToDatabase();
     const doc = {
       patientName,
-      patientAge: patientAge || null,
-      patientGender: patientGender || null,
-      patientBloodGroup: patientBloodGroup || null,
+      patientAge: body.patientAge || null,
+      patientGender: body.patientGender || null,
+      patientBloodGroup: body.patientBloodGroup || null,
       preferredDate,
       preferredTime,
-      notes: notes || null,
+      notes: body.notes || null,
       requestedBy,
       status: 'pending',
-      doctorEmail: doctorEmail || null,
-      doctorName: doctorName || null,
+      doctorEmail: body.doctorEmail ? String(body.doctorEmail).trim().toLowerCase() : null,
+      doctorName: body.doctorName || null,
       createdAt: new Date(),
-      updatedAt: new Date()
+      updatedAt: new Date(),
     };
 
     const result = await db.collection('appointmentRequests').insertOne(doc);
 
-    return NextResponse.json({
-      message: 'Appointment request submitted',
-      request: { ...doc, _id: result.insertedId }
-    });
-  } catch (error: any) {
-    console.error('POST /api/appointment-requests error:', error);
     return NextResponse.json(
-      { error: error.message || 'Failed to submit appointment request' },
-      { status: 500 }
+      {
+        message: 'Appointment request submitted',
+        request: { ...doc, _id: result.insertedId },
+      },
+      { status: 201 }
     );
+  } catch (error: unknown) {
+    console.error('POST /api/appointment-requests error:', error);
+    return NextResponse.json({ error: 'Failed to submit appointment request' }, { status: 500 });
   }
 }
 
-// PUT /api/appointment-requests (bulk/status update by id in body)
+// PUT /api/appointment-requests (doctor/admin only)
 export async function PUT(request: Request) {
+  const auth = requireAuth(request, ['doctor', 'admin']);
+  if (auth.error) return auth.error;
+
   try {
     const body = await request.json();
-    const { requestId, status, doctorName, doctorEmail, notes } = body;
+    const requestId = typeof body.requestId === 'string' ? body.requestId : '';
+    const status = typeof body.status === 'string' ? body.status : '';
 
     if (!requestId || !status) {
-      return NextResponse.json(
-        { error: 'requestId and status are required' },
-        { status: 400 }
-      );
+      return NextResponse.json({ error: 'requestId and status are required' }, { status: 400 });
     }
 
-    if (!['pending', 'accepted', 'rejected', 'completed', 'cancelled'].includes(status)) {
-      return NextResponse.json(
-        { error: 'Invalid status' },
-        { status: 400 }
-      );
+    if (!ObjectId.isValid(requestId)) {
+      return NextResponse.json({ error: 'Invalid requestId' }, { status: 400 });
     }
 
-    const client = await clientPromise;
-    const db = client.db('prescriptionApp');
+    if (!VALID_STATUSES.has(status)) {
+      return NextResponse.json({ error: 'Invalid status' }, { status: 400 });
+    }
 
-    const update: any = { status, updatedAt: new Date() };
-    if (doctorName) update.doctorName = doctorName;
-    if (doctorEmail) update.doctorEmail = doctorEmail;
-    if (notes) update.notes = notes;
+    const { db } = await connectToDatabase();
+    const update: Record<string, unknown> = { status, updatedAt: new Date() };
+    if (body.doctorName) update.doctorName = body.doctorName;
+    if (body.doctorEmail) update.doctorEmail = String(body.doctorEmail).trim().toLowerCase();
+    if (body.notes !== undefined) update.notes = body.notes;
 
-    const result = await db.collection('appointmentRequests').updateOne(
-      { _id: new ObjectId(requestId) },
-      { $set: update }
-    );
+    const result = await db
+      .collection('appointmentRequests')
+      .updateOne({ _id: new ObjectId(requestId) }, { $set: update });
 
     if (result.matchedCount === 0) {
       return NextResponse.json({ error: 'Request not found' }, { status: 404 });
     }
 
     return NextResponse.json({ message: 'Appointment request updated' });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('PUT /api/appointment-requests error:', error);
-    return NextResponse.json(
-      { error: error.message || 'Failed to update appointment request' },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: 'Failed to update appointment request' }, { status: 500 });
   }
 }
 
 // DELETE /api/appointment-requests?id=...
 export async function DELETE(request: Request) {
+  const auth = requireAuth(request);
+  if (auth.error) return auth.error;
+
   try {
-    const { searchParams } = new URL(request.url);
-    const id = searchParams.get('id');
-    if (!id) {
-      return NextResponse.json({ error: 'id is required' }, { status: 400 });
+    const id = new URL(request.url).searchParams.get('id') || '';
+    if (!id || !ObjectId.isValid(id)) {
+      return NextResponse.json({ error: 'Valid id is required' }, { status: 400 });
     }
 
-    const client = await clientPromise;
-    const db = client.db('prescriptionApp');
+    const { db } = await connectToDatabase();
+    const existing = await db.collection('appointmentRequests').findOne({ _id: new ObjectId(id) });
 
-    const result = await db.collection('appointmentRequests').deleteOne({ _id: new ObjectId(id) });
-    if (result.deletedCount === 0) {
+    if (!existing) {
       return NextResponse.json({ error: 'Request not found' }, { status: 404 });
     }
 
+    if (
+      auth.user.role === 'patient' &&
+      String(existing.requestedBy || '').toLowerCase() !== auth.user.email.toLowerCase()
+    ) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    }
+
+    await db.collection('appointmentRequests').deleteOne({ _id: new ObjectId(id) });
     return NextResponse.json({ message: 'Appointment request deleted' });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('DELETE /api/appointment-requests error:', error);
-    return NextResponse.json(
-      { error: error.message || 'Failed to delete appointment request' },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: 'Failed to delete appointment request' }, { status: 500 });
   }
 }
-
-
-

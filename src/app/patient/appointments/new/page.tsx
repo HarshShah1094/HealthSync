@@ -2,9 +2,19 @@
 
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { ArrowLeft, Calendar, CalendarPlus, LayoutDashboard } from 'lucide-react';
+import PortalShell, { NavItem } from '@/app/components/PortalShell';
+import { useToast } from '@/app/components/ToastContext';
+
+const patientNavItems: NavItem[] = [
+  { label: 'Dashboard', href: '/dashboard/patient', icon: LayoutDashboard },
+  { label: 'Appointments', href: '/patient/appointments', icon: Calendar },
+  { label: 'Book Appointment', href: '/patient/appointments/new', icon: CalendarPlus },
+];
 
 export default function BookAppointmentPage() {
   const router = useRouter();
+  const { showToast } = useToast();
   const [formData, setFormData] = useState({
     patientName: '',
     patientAge: '',
@@ -13,37 +23,34 @@ export default function BookAppointmentPage() {
     preferredDate: '',
     preferredTime: '',
     notes: '',
-    // You might want to add a field here to select a doctor if you have multiple
-    // doctorId: '',
   });
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
     const { name, value } = e.target;
-    setFormData(prev => ({ ...prev, [name]: value }));
+    setFormData((prev) => ({ ...prev, [name]: value }));
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setLoading(true);
-    setError(null);
-    setSuccess(null);
-
-    // Basic validation
-    if (!formData.patientName || !formData.preferredDate || !formData.preferredTime) {
-      setError('Please fill in all required fields.');
-      setLoading(false);
+    const userEmail = localStorage.getItem('userEmail');
+    if (!userEmail) {
+      router.replace('/auth/signin');
       return;
     }
 
+    if (!formData.patientName || !formData.preferredDate || !formData.preferredTime) {
+      showToast('Please fill in all required fields.', 'error');
+      return;
+    }
+
+    setLoading(true);
     try {
-      // Assuming a new API endpoint for appointment requests
       const res = await fetch('/api/appointment-requests', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...formData, requestedBy: localStorage.getItem('userEmail') }), // Include patient's email
+        credentials: 'include',
+        body: JSON.stringify({ ...formData, requestedBy: userEmail }),
       });
 
       if (!res.ok) {
@@ -51,8 +58,8 @@ export default function BookAppointmentPage() {
         throw new Error(data.error || 'Failed to request appointment');
       }
 
-      setSuccess('Appointment request submitted successfully! You will be notified once it is reviewed by the doctor.');
-      setFormData({ // Clear form
+      showToast('Appointment request submitted successfully!', 'success');
+      setFormData({
         patientName: '',
         patientAge: '',
         patientGender: '',
@@ -61,100 +68,142 @@ export default function BookAppointmentPage() {
         preferredTime: '',
         notes: '',
       });
-
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to submit appointment request.');
+      showToast(err instanceof Error ? err.message : 'Failed to submit request.', 'error');
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div style={{
-      background: '#f7faff',
-      minHeight: '100vh',
-      fontFamily: 'Segoe UI, Arial, sans-serif',
-    }}>
-      {/* This div acts as the main content wrapper, handling max-width, centering, and padding */}
-      <div style={{
-        margin: '0 300px', // Center the content block horizontally
-        padding: '50px', // Consistent padding around the content block
-      }}>
-        <h1 style={{
-          fontWeight: 700,
-          fontSize: 28,
-          color: '#2563eb',
-          marginBottom: 24,
-          textAlign: 'center',
-          width: '100%', // Title stretches to fill the content wrapper
-        }}>Book New Appointment</h1>
+    <PortalShell
+      roleLabel="Patient Portal"
+      navItems={patientNavItems}
+      accentGradient="from-teal-500 via-cyan-500 to-indigo-600"
+    >
+      <div className="max-w-2xl mx-auto space-y-6">
+        <div className="flex items-center justify-between">
+          <h1 className="text-2xl font-bold text-slate-900 dark:text-white">Book New Appointment</h1>
+          <button
+            type="button"
+            onClick={() => router.push('/dashboard/patient')}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-sm font-medium glass-card text-slate-700 dark:text-slate-200 cursor-pointer"
+          >
+            <ArrowLeft className="w-4 h-4" /> Back
+          </button>
+        </div>
 
-        <div style={{
-          background: 'white',
-          borderRadius: 12,
-          boxShadow: '0 2px 8px rgba(0,0,0,0.06)',
-          padding: 24, // Internal padding for form fields
-          width: '100%', // Form stretches to fill the content wrapper
-        }}>
-          {error && (
-            <div style={{ color: '#ef4444', marginBottom: 16 }}>{error}</div>
-          )}
-          {success && (
-            <div style={{ color: '#10b981', marginBottom: 16 }}>{success}</div>
-          )}
-          <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-            <h3>Patient Details</h3>
-            <div>
-              <label htmlFor="patientName" style={{ display: 'block', marginBottom: '8px', color: '#1e293b' }}>Patient Name:</label>
-              <input type="text" id="patientName" name="patientName" value={formData.patientName} onChange={handleChange} required style={{ width: '100%', padding: '8px', border: '1px solid #cbd5e1', borderRadius: '4px' }} />
-            </div>
-             <div>
-              <label htmlFor="patientAge" style={{ display: 'block', marginBottom: '8px', color: '#1e293b' }}>Age:</label>
-              <input type="number" id="patientAge" name="patientAge" value={formData.patientAge} onChange={handleChange} style={{ width: '100%', padding: '8px', border: '1px solid #cbd5e1', borderRadius: '4px' }} />
-            </div>
-            <div>
-              <label htmlFor="patientGender" style={{ display: 'block', marginBottom: '8px', color: '#1e293b' }}>Gender:</label>
-              <select id="patientGender" name="patientGender" value={formData.patientGender} onChange={handleChange} style={{ width: '100%', padding: '8px', border: '1px solid #cbd5e1', borderRadius: '4px' }}>
-                <option value="">Select Gender</option>
-                <option value="Male">Male</option>
-                <option value="Female">Female</option>
-                <option value="Other">Other</option>
-              </select>
-            </div>
-            <div>
-              <label htmlFor="patientBloodGroup" style={{ display: 'block', marginBottom: '8px', color: '#1e293b' }}>Blood Group:</label>
-              <input type="text" id="patientBloodGroup" name="patientBloodGroup" value={formData.patientBloodGroup} onChange={handleChange} style={{ width: '100%', padding: '8px', border: '1px solid #cbd5e1', borderRadius: '4px' }} />
+        <div className="glass-card rounded-3xl p-6 sm:p-8">
+          <form onSubmit={handleSubmit} className="space-y-5">
+            <h2 className="text-sm font-semibold uppercase tracking-wider text-teal-600 dark:text-teal-400">
+              Patient Details
+            </h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label htmlFor="patientName" className="block text-sm font-medium mb-1">Patient Name *</label>
+                <input
+                  type="text"
+                  id="patientName"
+                  name="patientName"
+                  value={formData.patientName}
+                  onChange={handleChange}
+                  required
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-800/80 focus:outline-none focus:ring-2 focus:ring-cyan-500"
+                />
+              </div>
+              <div>
+                <label htmlFor="patientAge" className="block text-sm font-medium mb-1">Age</label>
+                <input
+                  type="number"
+                  id="patientAge"
+                  name="patientAge"
+                  value={formData.patientAge}
+                  onChange={handleChange}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-800/80 focus:outline-none focus:ring-2 focus:ring-cyan-500"
+                />
+              </div>
+              <div>
+                <label htmlFor="patientGender" className="block text-sm font-medium mb-1">Gender</label>
+                <select
+                  id="patientGender"
+                  name="patientGender"
+                  value={formData.patientGender}
+                  onChange={handleChange}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-800/80 focus:outline-none focus:ring-2 focus:ring-cyan-500"
+                >
+                  <option value="">Select Gender</option>
+                  <option value="Male">Male</option>
+                  <option value="Female">Female</option>
+                  <option value="Other">Other</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="patientBloodGroup" className="block text-sm font-medium mb-1">Blood Group</label>
+                <input
+                  type="text"
+                  id="patientBloodGroup"
+                  name="patientBloodGroup"
+                  placeholder="e.g. O+"
+                  value={formData.patientBloodGroup}
+                  onChange={handleChange}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-800/80 focus:outline-none focus:ring-2 focus:ring-cyan-500"
+                />
+              </div>
             </div>
 
-            <h3 style={{ marginTop: '24px' }}>Appointment Details</h3>
-            <div>
-              <label htmlFor="preferredDate" style={{ display: 'block', marginBottom: '8px', color: '#1e293b' }}>Preferred Date:</label>
-              <input type="date" id="preferredDate" name="preferredDate" value={formData.preferredDate} onChange={handleChange} required style={{ width: '100%', padding: '8px', border: '1px solid #cbd5e1', borderRadius: '4px' }} />
-            </div>
-            <div>
-              <label htmlFor="preferredTime" style={{ display: 'block', marginBottom: '8px', color: '#1e293b' }}>Preferred Time:</label>
-              <input type="time" id="preferredTime" name="preferredTime" value={formData.preferredTime} onChange={handleChange} required style={{ width: '100%', padding: '8px', border: '1px solid #cbd5e1', borderRadius: '4px' }} />
-            </div>
-             <div>
-              <label htmlFor="notes" style={{ display: 'block', marginBottom: '8px', color: '#1e293b' }}>Notes (Optional):</label>
-              <textarea id="notes" name="notes" value={formData.notes} onChange={handleChange} style={{ width: '100%', padding: '8px', border: '1px solid #cbd5e1', borderRadius: '4px', minHeight: '80px' }} />
+            <h2 className="text-sm font-semibold uppercase tracking-wider text-indigo-600 dark:text-indigo-400 pt-2">
+              Schedule &amp; Notes
+            </h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label htmlFor="preferredDate" className="block text-sm font-medium mb-1">Preferred Date *</label>
+                <input
+                  type="date"
+                  id="preferredDate"
+                  name="preferredDate"
+                  value={formData.preferredDate}
+                  onChange={handleChange}
+                  required
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-800/80 focus:outline-none focus:ring-2 focus:ring-cyan-500"
+                />
+              </div>
+              <div>
+                <label htmlFor="preferredTime" className="block text-sm font-medium mb-1">Preferred Time *</label>
+                <input
+                  type="time"
+                  id="preferredTime"
+                  name="preferredTime"
+                  value={formData.preferredTime}
+                  onChange={handleChange}
+                  required
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-800/80 focus:outline-none focus:ring-2 focus:ring-cyan-500"
+                />
+              </div>
             </div>
 
-            <button type="submit" disabled={loading} style={{
-              padding: '10px 20px',
-              background: loading ? '#9ca3af' : '#2563eb',
-              color: 'white',
-              border: 'none',
-              borderRadius: '4px',
-              cursor: loading ? 'not-allowed' : 'pointer',
-              fontWeight: '600',
-              marginTop: '24px'
-            }}>
+            <div>
+              <label htmlFor="notes" className="block text-sm font-medium mb-1">Notes (Optional)</label>
+              <textarea
+                id="notes"
+                name="notes"
+                rows={3}
+                placeholder="Describe symptoms or reason for visit..."
+                value={formData.notes}
+                onChange={handleChange}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-800/80 focus:outline-none focus:ring-2 focus:ring-cyan-500"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full py-3 rounded-xl font-semibold text-white bg-gradient-to-r from-teal-500 via-cyan-500 to-indigo-600 animate-gradient-flow shadow-lg shadow-cyan-500/25 hover:scale-[1.01] disabled:opacity-60 cursor-pointer transition-all"
+            >
               {loading ? 'Submitting Request...' : 'Submit Appointment Request'}
             </button>
           </form>
         </div>
       </div>
-    </div>
+    </PortalShell>
   );
-} 
+}

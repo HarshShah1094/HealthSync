@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import Footer from "./components/Footer";
+import { ThemeProvider } from "./components/ThemeContext";
+import { ToastProvider } from "./components/ToastContext";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -14,8 +16,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "HealthSync",
-  description: "Built HealthSync, a full-stack medical web app (Next.js, React, TypeScript, MongoDB) to streamline patient, appointment, and prescription workflows. Developed RESTful APIs, real-time dashboards, and a responsive UI to help doctors handle healthcare data efficiently.",
+  title: "HealthSync — Modern Healthcare Portal",
+  description: "Full-stack healthcare workflow platform for patients, doctors, and administrators.",
 };
 
 export const viewport = {
@@ -30,12 +32,14 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en">
-      <body
-        className={`${geistSans.variable} ${geistMono.variable} antialiased`}
-      >
-        {children}
-        <Footer />
+    <html lang="en" suppressHydrationWarning>
+      <body className={`${geistSans.variable} ${geistMono.variable} min-h-screen flex flex-col`}>
+        <ThemeProvider>
+          <ToastProvider>
+            <div className="flex-1 flex flex-col">{children}</div>
+            <Footer />
+          </ToastProvider>
+        </ThemeProvider>
       </body>
     </html>
   );

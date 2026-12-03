@@ -2,6 +2,10 @@
 
 import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
+import { ArrowLeft, Calendar, FilePlus2, LayoutDashboard, Plus, Trash2, UserPlus } from 'lucide-react';
+import PortalShell, { NavItem } from '@/app/components/PortalShell';
+import { DashboardSkeleton } from '@/app/components/SkeletonLoader';
+import { useToast } from '@/app/components/ToastContext';
 
 interface AppointmentDetails {
   _id: string;
@@ -22,8 +26,16 @@ interface Medicine {
   quantity: string;
 }
 
+const doctorNavItems: NavItem[] = [
+  { label: 'Dashboard', href: '/dashboard/doctor', icon: LayoutDashboard },
+  { label: 'Appointments', href: '/dashboard/doctor/appointments', icon: Calendar },
+  { label: 'Add Patient', href: '/doctor/patients/new', icon: UserPlus },
+  { label: 'Rx Studio', href: '/doctor/prescription', icon: FilePlus2 },
+];
+
 export default function AppointmentDetailsPage({ params }: { params: Promise<{ requestId: string }> }) {
   const router = useRouter();
+  const { showToast } = useToast();
   const [appointment, setAppointment] = useState<AppointmentDetails | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -41,10 +53,10 @@ export default function AppointmentDetailsPage({ params }: { params: Promise<{ r
       try {
         const { requestId: id } = await params;
         setRequestId(id);
-        const response = await fetch(`/api/appointment-requests/${id}`);
-        if (!response.ok) {
-          throw new Error('Failed to fetch appointment details');
-        }
+        const response = await fetch(`/api/appointment-requests/${id}`, {
+          credentials: 'include',
+        });
+        if (!response.ok) throw new Error('Failed to fetch appointment details');
         const data = await response.json();
         setAppointment(data);
       } catch (err) {
@@ -59,18 +71,18 @@ export default function AppointmentDetailsPage({ params }: { params: Promise<{ r
 
   const handleAddMedicine = () => {
     if (newMedicine.name.trim() && newMedicine.quantity.trim()) {
-      setPrescription(prev => ({
+      setPrescription((prev) => ({
         ...prev,
-        medicines: [...prev.medicines, { ...newMedicine }]
+        medicines: [...prev.medicines, { name: newMedicine.name.trim(), quantity: newMedicine.quantity.trim() }],
       }));
       setNewMedicine({ name: '', quantity: '' });
     }
   };
 
   const handleRemoveMedicine = (index: number) => {
-    setPrescription(prev => ({
+    setPrescription((prev) => ({
       ...prev,
-      medicines: prev.medicines.filter((_, i) => i !== index)
+      medicines: prev.medicines.filter((_, i) => i !== index),
     }));
   };
 
@@ -81,15 +93,14 @@ export default function AppointmentDetailsPage({ params }: { params: Promise<{ r
     try {
       const response = await fetch('/api/prescriptions', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
         body: JSON.stringify({
           patientName: appointment?.patientName,
           age: appointment?.patientAge,
           gender: appointment?.patientGender,
           bloodGroup: appointment?.patientBloodGroup,
-          doctorName: localStorage.getItem('userName') || 'Dr. Smith',
+          doctorName: localStorage.getItem('userName') || 'Doctor',
           date: new Date().toISOString(),
           disease: prescription.disease,
           notes: prescription.notes,
@@ -97,284 +108,151 @@ export default function AppointmentDetailsPage({ params }: { params: Promise<{ r
         }),
       });
 
-      if (!response.ok) {
-        throw new Error('Failed to save prescription');
-      }
+      if (!response.ok) throw new Error('Failed to save prescription');
 
-      await fetch(`/api/appointment-requests/${requestId}`, {
+      const statusRes = await fetch(`/api/appointment-requests/${requestId}`, {
         method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
         body: JSON.stringify({ status: 'completed' }),
       });
 
+      if (!statusRes.ok) throw new Error('Prescription saved, but failed to complete appointment');
+
+      showToast('Prescription saved & appointment completed!', 'success');
       router.push('/dashboard/doctor/appointments');
-      // Reset prescription form fields after successful submission
-      setPrescription({
-        disease: '',
-        medicines: [],
-        notes: '',
-      });
-      setNewMedicine({ name: '', quantity: '' });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save prescription');
+      showToast(err instanceof Error ? err.message : 'Failed to save prescription', 'error');
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  if (loading) {
-    return (
-      <div style={{ padding: '32px', textAlign: 'center' }}>
-        Loading appointment details...
-      </div>
-    );
-  }
-
-  if (error || !appointment) {
-    return (
-      <div style={{ padding: '32px', color: '#ef4444' }}>
-        {error || 'Appointment not found'}
-      </div>
-    );
-  }
-
   return (
-    <div style={{
-      padding: '32px',
-      background: '#f7faff',
-      minHeight: '100vh',
-      fontFamily: 'Segoe UI, Arial, sans-serif'
-    }}>
-      <div style={{ maxWidth: '800px', margin: '0 auto' }}>
-        <h1 style={{ 
-          fontWeight: 700, 
-          fontSize: 28, 
-          color: '#2563eb', 
-          marginBottom: 24 
-        }}>
-          Patient Appointment Details
-        </h1>
-
-        {/* Patient Information Card */}
-        <div style={{ 
-          background: 'white', 
-          borderRadius: 12, 
-          boxShadow: '0 2px 8px rgba(0,0,0,0.06)', 
-          padding: 24, 
-          marginBottom: 24 
-        }}>
-          <h2 style={{ color: '#1e293b', marginBottom: 16 }}>Patient Information</h2>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '16px' }}>
-            <div>
-              <p style={{ color: '#64748b', marginBottom: 4 }}>Name</p>
-              <p style={{ fontWeight: 500 }}>{appointment.patientName}</p>
-            </div>
-            <div>
-              <p style={{ color: '#64748b', marginBottom: 4 }}>Age</p>
-              <p style={{ fontWeight: 500 }}>{appointment.patientAge}</p>
-            </div>
-            <div>
-              <p style={{ color: '#64748b', marginBottom: 4 }}>Gender</p>
-              <p style={{ fontWeight: 500 }}>{appointment.patientGender}</p>
-            </div>
-            <div>
-              <p style={{ color: '#64748b', marginBottom: 4 }}>Blood Group</p>
-              <p style={{ fontWeight: 500 }}>{appointment.patientBloodGroup}</p>
-            </div>
-          </div>
+    <PortalShell
+      roleLabel="Doctor Portal"
+      navItems={doctorNavItems}
+      accentGradient="from-indigo-500 via-violet-500 to-cyan-500"
+    >
+      {loading ? (
+        <DashboardSkeleton />
+      ) : error || !appointment ? (
+        <div className="max-w-3xl mx-auto glass-card rounded-2xl p-6 text-rose-600 dark:text-rose-400">
+          {error || 'Appointment not found'}
         </div>
+      ) : (
+        <div className="max-w-3xl mx-auto space-y-6">
+          <div className="flex items-center justify-between">
+            <h1 className="text-2xl font-bold text-slate-900 dark:text-white">Appointment Details</h1>
+            <button
+              type="button"
+              onClick={() => router.push('/dashboard/doctor/appointments')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-sm font-medium glass-card cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4" /> Back
+            </button>
+          </div>
 
-        {/* Appointment Details Card */}
-        <div style={{ 
-          background: 'white', 
-          borderRadius: 12, 
-          boxShadow: '0 2px 8px rgba(0,0,0,0.06)', 
-          padding: 24, 
-          marginBottom: 24 
-        }}>
-          <h2 style={{ color: '#1e293b', marginBottom: 16 }}>Appointment Details</h2>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '16px' }}>
-            <div>
-              <p style={{ color: '#64748b', marginBottom: 4 }}>Date</p>
-              <p style={{ fontWeight: 500 }}>{new Date(appointment.preferredDate).toLocaleDateString()}</p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+            <div className="glass-card rounded-2xl p-6 space-y-2 text-sm">
+              <h2 className="text-base font-bold text-indigo-600 dark:text-indigo-400 mb-3">Patient Information</h2>
+              <p><strong>Name:</strong> {appointment.patientName}</p>
+              <p><strong>Age:</strong> {appointment.patientAge || 'N/A'}</p>
+              <p><strong>Gender:</strong> {appointment.patientGender || 'N/A'}</p>
+              <p><strong>Blood Group:</strong> {appointment.patientBloodGroup || 'N/A'}</p>
             </div>
-            <div>
-              <p style={{ color: '#64748b', marginBottom: 4 }}>Time</p>
-              <p style={{ fontWeight: 500 }}>{appointment.preferredTime}</p>
-            </div>
-            <div>
-              <p style={{ color: '#64748b', marginBottom: 4 }}>Status</p>
-              <p style={{ 
-                fontWeight: 500,
-                color: appointment.status === 'accepted' ? '#10b981' : 
-                       appointment.status === 'rejected' ? '#ef4444' : 
-                       '#f59e0b'
-              }}>
-                {appointment.status.charAt(0).toUpperCase() + appointment.status.slice(1)}
-              </p>
-            </div>
-            <div>
-              <p style={{ color: '#64748b', marginBottom: 4 }}>Requested On</p>
-              <p style={{ fontWeight: 500 }}>{new Date(appointment.createdAt).toLocaleDateString()}</p>
+
+            <div className="glass-card rounded-2xl p-6 space-y-2 text-sm">
+              <h2 className="text-base font-bold text-cyan-600 dark:text-cyan-400 mb-3">Visit Details</h2>
+              <p><strong>Date:</strong> {new Date(appointment.preferredDate).toLocaleDateString('en-GB')}</p>
+              <p><strong>Time:</strong> {appointment.preferredTime}</p>
+              <p><strong>Status:</strong> <span className="capitalize font-semibold">{appointment.status}</span></p>
+              <p><strong>Requested On:</strong> {new Date(appointment.createdAt).toLocaleDateString('en-GB')}</p>
+              {appointment.notes && <p><strong>Notes:</strong> {appointment.notes}</p>}
             </div>
           </div>
-          {appointment.notes && (
-            <div style={{ marginTop: 16 }}>
-              <p style={{ color: '#64748b', marginBottom: 4 }}>Patient Notes</p>
-              <p style={{ fontWeight: 500 }}>{appointment.notes}</p>
+
+          {appointment.status === 'accepted' && (
+            <div className="glass-card rounded-3xl p-6 sm:p-8">
+              <h2 className="text-lg font-bold text-slate-900 dark:text-white mb-4">Add Prescription</h2>
+              <form onSubmit={handlePrescriptionSubmit} className="space-y-4">
+                <div>
+                  <label className="block text-sm font-medium mb-1">Disease / Condition *</label>
+                  <input
+                    type="text"
+                    value={prescription.disease}
+                    onChange={(e) => setPrescription((prev) => ({ ...prev, disease: e.target.value }))}
+                    required
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-800/80"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium mb-1">Medicines</label>
+                  <div className="flex flex-wrap gap-2">
+                    <input
+                      type="text"
+                      value={newMedicine.name}
+                      onChange={(e) => setNewMedicine((prev) => ({ ...prev, name: e.target.value }))}
+                      placeholder="Medicine name"
+                      className="flex-1 min-w-[180px] px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-800/80"
+                    />
+                    <input
+                      type="text"
+                      value={newMedicine.quantity}
+                      onChange={(e) => setNewMedicine((prev) => ({ ...prev, quantity: e.target.value }))}
+                      placeholder="Qty (e.g. 10)"
+                      className="w-32 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-800/80"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddMedicine}
+                      className="inline-flex items-center gap-1 px-4 py-2 rounded-xl text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 cursor-pointer"
+                    >
+                      <Plus className="w-4 h-4" /> Add
+                    </button>
+                  </div>
+
+                  {prescription.medicines.length > 0 && (
+                    <div className="mt-3 space-y-2">
+                      {prescription.medicines.map((med, index) => (
+                        <div key={index} className="flex items-center justify-between px-3.5 py-2 rounded-xl bg-slate-100/80 dark:bg-slate-800/70 text-sm">
+                          <span><strong>{med.name}</strong> · {med.quantity}</span>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveMedicine(index)}
+                            className="text-rose-500 hover:text-rose-700 cursor-pointer"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium mb-1">Additional Notes</label>
+                  <textarea
+                    rows={3}
+                    value={prescription.notes}
+                    onChange={(e) => setPrescription((prev) => ({ ...prev, notes: e.target.value }))}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-800/80"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="w-full py-3 rounded-xl font-semibold text-white bg-gradient-to-r from-indigo-500 via-violet-500 to-cyan-500 disabled:opacity-60 cursor-pointer"
+                >
+                  {isSubmitting ? 'Saving...' : 'Save Prescription & Complete Visit'}
+                </button>
+              </form>
             </div>
           )}
         </div>
-
-        {/* Prescription Form */}
-        {appointment.status === 'accepted' && (
-          <div style={{ 
-            background: 'white', 
-            borderRadius: 12, 
-            boxShadow: '0 2px 8px rgba(0,0,0,0.06)', 
-            padding: 24 
-          }}>
-            <h2 style={{ color: '#1e293b', marginBottom: 16 }}>Add Prescription</h2>
-            <form onSubmit={handlePrescriptionSubmit}>
-              <div style={{ marginBottom: 16 }}>
-                <label style={{ display: 'block', marginBottom: 8, color: '#1e293b' }}>
-                  Disease/Condition
-                </label>
-                <input
-                  type="text"
-                  value={prescription.disease}
-                  onChange={(e) => setPrescription(prev => ({ ...prev, disease: e.target.value }))}
-                  required
-                  style={{
-                    width: '100%',
-                    padding: '8px',
-                    border: '1px solid #cbd5e1',
-                    borderRadius: '4px'
-                  }}
-                />
-              </div>
-
-              <div style={{ marginBottom: 16 }}>
-                <label style={{ display: 'block', marginBottom: 8, color: '#1e293b' }}>
-                  Medicines
-                </label>
-                <div style={{ display: 'flex', gap: '8px', marginBottom: '8px' }}>
-                  <input
-                    type="text"
-                    value={newMedicine.name}
-                    onChange={(e) => setNewMedicine(prev => ({ ...prev, name: e.target.value }))}
-                    placeholder="Medicine name"
-                    style={{
-                      flex: 1,
-                      padding: '8px',
-                      border: '1px solid #cbd5e1',
-                      borderRadius: '4px'
-                    }}
-                  />
-                  <input
-                    type="text"
-                    value={newMedicine.quantity}
-                    onChange={(e) => setNewMedicine(prev => ({ ...prev, quantity: e.target.value }))}
-                    placeholder="Quantity"
-                    style={{
-                      width: '120px',
-                      padding: '8px',
-                      border: '1px solid #cbd5e1',
-                      borderRadius: '4px'
-                    }}
-                  />
-                  <button
-                    type="button"
-                    onClick={handleAddMedicine}
-                    style={{
-                      padding: '8px 16px',
-                      background: '#2563eb',
-                      color: 'white',
-                      border: 'none',
-                      borderRadius: '4px',
-                      cursor: 'pointer'
-                    }}
-                  >
-                    Add
-                  </button>
-                </div>
-                {prescription.medicines.length > 0 && (
-                  <div style={{ 
-                    border: '1px solid #e2e8f0', 
-                    borderRadius: '4px', 
-                    padding: '8px',
-                    marginTop: '8px'
-                  }}>
-                    {prescription.medicines.map((medicine, index) => (
-                      <div key={index} style={{ 
-                        display: 'flex', 
-                        justifyContent: 'space-between', 
-                        alignItems: 'center',
-                        padding: '4px 0',
-                        borderBottom: index < prescription.medicines.length - 1 ? '1px solid #e2e8f0' : 'none'
-                      }}>
-                        <div>
-                          <span style={{ fontWeight: 500 }}>{medicine.name}</span>
-                          <span style={{ marginLeft: '8px', color: '#64748b' }}>{medicine.quantity}</span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveMedicine(index)}
-                          style={{
-                            padding: '4px 8px',
-                            background: '#ef4444',
-                            color: 'white',
-                            border: 'none',
-                            borderRadius: '4px',
-                            cursor: 'pointer'
-                          }}
-                        >
-                          Remove
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <div style={{ marginBottom: 16 }}>
-                <label style={{ display: 'block', marginBottom: 8, color: '#1e293b' }}>
-                  Additional Notes
-                </label>
-                <textarea
-                  value={prescription.notes}
-                  onChange={(e) => setPrescription(prev => ({ ...prev, notes: e.target.value }))}
-                  style={{
-                    width: '100%',
-                    padding: '8px',
-                    border: '1px solid #cbd5e1',
-                    borderRadius: '4px',
-                    minHeight: '80px'
-                  }}
-                />
-              </div>
-
-              <button
-                type="submit"
-                disabled={isSubmitting}
-                style={{
-                  padding: '10px 20px',
-                  background: isSubmitting ? '#9ca3af' : '#2563eb',
-                  color: 'white',
-                  border: 'none',
-                  borderRadius: '4px',
-                  cursor: isSubmitting ? 'not-allowed' : 'pointer',
-                  fontWeight: '600'
-                }}
-              >
-                {isSubmitting ? 'Saving...' : 'Save Prescription'}
-              </button>
-            </form>
-          </div>
-        )}
-      </div>
-    </div>
+      )}
+    </PortalShell>
   );
-} 
+}
